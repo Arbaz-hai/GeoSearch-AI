@@ -1,31 +1,65 @@
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 import os
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Depends
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Depends, Query, UploadFile, File
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field, model_validator
+from datetime import date
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
+import hashlib
+import shutil
+import tempfile
+import threading
 
 from app.auth import create_token, verify_token, optional_token
 from app.services import ApplicationServices, create_services
 from app.settings import load_settings
 from app.training_data.schema import feedback_from_event
-from app.ui.gradio_app import create_gradio_app, get_ui_options
 
 logger = logging.getLogger(__name__)
 
 
-class TextSearchRequest(BaseModel):
-    query: str
+class SearchFilters(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
     sensor: str | None = None
     date_start: str | None = None
     date_end: str | None = None
     bbox: list[float] | None = None
 
+    @model_validator(mode="after")
+    def validate_filters(self):
+        for value in [self.date_start, self.date_end]:
+            if value:
+                date.fromisoformat(value)
+        if self.date_start and self.date_end and self.date_start > self.date_end:
+            raise ValueError("Start date must be before end date")
+        if self.bbox is not None:
+            import math
+            if (len(self.bbox) != 4 or not all(math.isfinite(v) for v in self.bbox)
+                    or not -180 <= self.bbox[0] < self.bbox[2] <= 180
+                    or not -90 <= self.bbox[1] < self.bbox[3] <= 90):
+                raise ValueError("Bounds must be west, south, east, north in WGS84")
+        return self
 
-class ImageSearchRequest(BaseModel):
+
+class TextSearchRequest(SearchFilters):
+    query: str = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_query(self):
+        self.query = self.query.strip()
+        if not self.query:
+            raise ValueError("Enter a search query")
+        return self
+
+
+class ImageSearchRequest(SearchFilters):
     image_path: str
     limit: int = Field(default=20, ge=1, le=100)
     sensor: str | None = None
@@ -39,10 +73,16 @@ class SimilarSceneRequest(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
 
 
-class ChangeRequest(BaseModel):
+class ChangeRequest(SearchFilters):
     start_date: str
     end_date: str
     bbox: list[float] | None = None
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if date.fromisoformat(self.start_date) > date.fromisoformat(self.end_date):
+            raise ValueError("Start date must be before end date")
+        return self
 
 
 class IngestRequest(BaseModel):
@@ -51,7 +91,7 @@ class IngestRequest(BaseModel):
 
 
 class DecisionRequest(BaseModel):
-    analyst_label: str
+    analyst_label: str = Field(pattern=r"^(confirm|reject|relabel:.+)$", max_length=100)
     analyst_id: str | None = None
     note: str | None = None
 
@@ -98,20 +138,39 @@ app = FastAPI(
     redoc_url="/api/redoc",
 )
 
-# Mount local data directory for direct preview serving
-if settings.data_dir.exists():
-    app.mount("/data", StaticFiles(directory=str(settings.data_dir)), name="data")
+ingest_lock = threading.RLock()
 
 
 def _to_web_path(local_path: str | None) -> str | None:
     if not local_path:
         return None
-    # Normalize Windows backslashes
-    norm = str(local_path).replace("\\", "/")
-    # If path contains /data/, return from /data/
-    if "/data/" in norm:
-        return "/data/" + norm.split("/data/", 1)[1]
-    return local_path
+    return _preview_url(local_path, settings.tile_dir)
+
+
+@lru_cache(maxsize=4096)
+def _preview_url(local_path, tile_dir):
+    try:
+        relative = Path(local_path).resolve().relative_to(tile_dir.resolve())
+        return "/api/media/" + quote(relative.as_posix())
+    except ValueError:
+        return None
+
+
+def _previews(records: list[dict]) -> list[dict]:
+    for record in records:
+        for key in ("preview_path", "tile_preview_path", "before_preview", "after_preview", "mask_preview", "mask_preview_path"):
+            if record.get(key):
+                record[key] = _to_web_path(record[key])
+    return records
+
+
+@app.get("/api/media/{relative:path}")
+def media(relative: str):
+    target = (settings.tile_dir / relative).resolve()
+    if (not target.is_relative_to(settings.tile_dir.resolve()) or not target.is_file()
+            or target.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}):
+        raise HTTPException(404, "Preview not found")
+    return FileResponse(target)
 
 
 
@@ -145,6 +204,14 @@ def health() -> dict[str, Any]:
         "metadata": services.metadata.statistics(),
         "vectors": services.vectors.stats(),
         "models": model_status,
+        "capabilities": {
+            "text_search": "hybrid" if services.ingest.regions.staged or "fallback" not in services.text_encoder.backend else "metadata",
+            "image_search": services.text_encoder.backend,
+            "change_detection": services.change.model.backend,
+            "temporal_scenes": sum(bool(s["acquisition_date"] and s["crs"] and len(s["bounds"]) == 4
+                                       and s["metadata"].get("temporal_eligible") is not False)
+                                   for s in services.metadata.list_scenes()),
+        },
     }
 
 
@@ -186,14 +253,16 @@ def search_text_detailed(request: TextSearchRequest) -> dict[str, Any]:
 @app.post("/api/search/image")
 def search_image(request: ImageSearchRequest) -> list[dict[str, Any]]:
     try:
-        return services.search.search_image(request.image_path, request.limit, _filters(request))
+        return _previews(services.search.search_image(request.image_path, request.limit, _filters(request)))
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @app.post("/api/search/similar")
 def search_similar(request: SimilarSceneRequest) -> list[dict[str, Any]]:
-    return services.search.find_similar_to_scene(request.scene_id, request.limit)
+    if not services.metadata.get_scene(request.scene_id):
+        raise HTTPException(404, "Scene not found")
+    return _previews(services.search.find_similar_to_scene(request.scene_id, request.limit))
 
 
 
@@ -228,7 +297,7 @@ def get_scene(scene_id: str) -> dict[str, Any]:
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     tiles = services.metadata.list_tiles(scene_id)
-    return {**scene, "tile_count": len(tiles), "tiles": tiles[:10]}
+    return {**scene, "tile_count": len(tiles), "tiles": _previews(tiles[:10])}
 
 
 
@@ -260,8 +329,9 @@ def review_decision(
     if event is None:
         raise HTTPException(status_code=404, detail="Change event not found")
     try:
+        analyst_id = _user["username"] if _user else request.analyst_id
         decision = services.metadata.record_decision(
-            event_id, request.analyst_label, request.analyst_id, request.note
+            event_id, request.analyst_label, analyst_id, request.note
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -271,7 +341,7 @@ def review_decision(
         feedback_from_event(
             {**event, "location": after_tile["bounds"] if after_tile else []},
             request.analyst_label,
-            request.analyst_id,
+            analyst_id,
         )
     )
     return decision
@@ -292,7 +362,8 @@ def audit_log_all(limit: int = 100) -> list[dict[str, Any]]:
 @app.post("/api/ingest/scene")
 def ingest_scene(request: IngestRequest) -> dict[str, Any]:
     try:
-        return services.ingest.ingest_path(request.source_path, request.source_id)
+        with ingest_lock:
+            return services.ingest.ingest_path(request.source_path, request.source_id)
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except Exception as error:
@@ -323,9 +394,135 @@ def export_change_events() -> dict[str, str]:
 
 
 
-import gradio as gr
+def _catalog_record(scene: dict, tile_count: int = 1) -> dict:
+    from app.ingestion.tiler import to_wgs84_bounds
+    meta = scene["metadata"]
+    return {
+        "scene_id": scene["id"], "source_id": scene["source_id"],
+        "title": meta.get("title", scene["source_id"]), "sensor": scene["sensor"],
+        "category": meta.get("category", "Unclassified"), "dataset": meta.get("dataset", "My imports"),
+        "acquisition_date": scene["acquisition_date"] or None,
+        "bounds": list(to_wgs84_bounds(scene["bounds"], scene["crs"])) if scene["bounds"] else [], "crs": scene["crs"],
+        "preview_path": _to_web_path(meta.get("preview_path")),
+        "description": meta.get("description", ""), "resolution": meta.get("resolution"),
+        "cloud_cover": meta.get("cloud_cover"), "tile_count": tile_count,
+        "source_url": meta.get("source_url"), "license": meta.get("license"),
+        "label_source": meta.get("label_source"), "bands": meta.get("bands"),
+        "created_at": scene["created_at"],
+    }
 
-ui_theme, ui_css, ui_js = get_ui_options()
-demo = create_gradio_app(services, theme=ui_theme, css=ui_css, js=ui_js)
-app = gr.mount_gradio_app(app, demo, path="/gradio")
+
+@app.get("/api/catalog")
+def catalog(q: str = "", category: str = "", dataset: str = "", sort: Literal["name", "newest", "oldest"] = "name",
+            offset: int = Query(0, ge=0), limit: int = Query(48, ge=1, le=100)):
+    page = services.metadata.catalog_page(q, category, dataset, sort, limit, offset)
+    page["items"] = [_catalog_record(s) for s in page["items"]]
+    return page
+
+
+@app.get("/api/scene/{scene_id}/download")
+def download_scene(scene_id: str):
+    scene = services.metadata.get_scene(scene_id)
+    if not scene or not Path(scene["source_path"]).is_file():
+        raise HTTPException(404, "Source image not found")
+    return FileResponse(scene["source_path"], filename=Path(scene["source_path"]).name)
+
+
+def _save_upload(file: UploadFile, limit: int = 100 * 1024**2) -> Path:
+    from app.pipelines.ingest_pipeline import SUPPORTED_IMAGE_EXTENSIONS
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in SUPPORTED_IMAGE_EXTENSIONS | {".zip"}:
+        raise HTTPException(422, "Choose a GeoTIFF, PNG, JPEG, WebP, JP2 or ZIP file")
+    folder = settings.raw_dir / "uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as output:
+            temporary = Path(output.name)
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, "File exceeds the upload limit. Import larger files by local path.")
+                digest.update(chunk)
+                output.write(chunk)
+        if not size:
+            raise HTTPException(422, "The file is empty")
+        # Preserve the source name for searchable descriptions, but never paths.
+        safe_name = Path((file.filename or "image").replace("\\", "/")).name
+        target = folder / digest.hexdigest()[:16] / safe_name
+        target.parent.mkdir(exist_ok=True)
+        temporary.replace(target)
+        return target
+    finally:
+        if temporary and temporary.exists():
+            temporary.unlink()
+        file.file.close()
+
+
+@app.post("/api/ingest/upload")
+def upload_scene(file: UploadFile = File(...)):
+    with ingest_lock:
+        path = _save_upload(file)
+        return services.ingest.ingest_path(path)
+
+
+@app.post("/api/search/upload")
+def search_upload(file: UploadFile = File(...)):
+    if Path(file.filename or "").suffix.lower() == ".zip":
+        raise HTTPException(422, "Image search requires a single image")
+    path = _save_upload(file)
+    try:
+        return _previews(services.search.search_image(path, 24))
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, "Unable to read this image") from error
+
+
+@app.get("/api/clusters")
+def clusters(count: int = Query(6, ge=2, le=12)):
+    regions = services.ingest.regions
+    groups = regions.groups(count) if regions.staged else {}
+    result = ({"clusters":groups, "cluster_count":len(groups), "method":"CLIP k-means"} if groups
+              else services.cluster.cluster_overview(max_clusters=count))
+    scenes = {scene["id"]: scene for scene in services.metadata.list_scenes()}
+    result["groups"] = [{"id": int(key), "count": len(ids),
+                         "samples": [_catalog_record(scenes[id]) for id in ids[:4] if id in scenes]}
+                        for key, ids in sorted(result["clusters"].items())]
+    return result
+
+
+@app.get("/api/cluster")
+def cluster_neighbors(tile_id: str):
+    if not services.metadata.get_tile(tile_id):
+        raise HTTPException(404, "Tile not found")
+    return {"neighbors": _previews(services.search.find_similar_tile(tile_id))}
+
+
+@app.get("/api/export/change-events/download")
+def download_events(format: Literal["json", "csv"] = "json"):
+    paths = services.export.export_change_events()
+    return FileResponse(paths[format], filename=f"geosearch-changes.{format}")
+
+
+# Gradio is an optional legacy interface, never an API startup dependency.
+from app.workspace_api import router as workspace_router
+app.include_router(workspace_router)
+from app.live_map import router as map_router
+app.include_router(map_router)
+
+if os.getenv("GEOSEARCH_ENABLE_GRADIO") == "1":
+    import gradio as gr
+    from app.ui.gradio_app import create_gradio_app, get_ui_options
+    ui_theme, ui_css, ui_js = get_ui_options()
+    demo = create_gradio_app(services, theme=ui_theme, css=ui_css, js=ui_js)
+    app = gr.mount_gradio_app(app, demo, path="/gradio")
+
+frontend = settings.root_dir / "frontend" / "dist"
+if (frontend / "index.html").exists():
+    app.mount("/assets", StaticFiles(directory=str(frontend / "assets")), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    def homepage():
+        return FileResponse(frontend / "index.html")
 

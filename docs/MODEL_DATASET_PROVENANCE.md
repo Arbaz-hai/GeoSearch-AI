@@ -1,57 +1,40 @@
-# Model & Dataset Provenance Declaration
+# Model and dataset provenance
 
-**Project:** GeoSearch AI  
-**Deployment Context:** Air-gapped / Local Sovereign On-Premises Execution  
-**Organization:** Ministry of Defence (MoD) / Indian Army (DGIS)  
-**Standard Compliance:** Fully offline operation, zero cloud calls during inference.
+Verified local state: 25 November 2026 (Asia/Kolkata).
 
----
+## EuroSAT RGB
 
-## 1. Foundation Models Provenance
+- Authors: Patrick Helber, Benjamin Bischke, Andreas Dengel and Damian Borth.
+- Official release: https://zenodo.org/records/7711810
+- Project: https://github.com/phelber/EuroSAT
+- DOI: 10.5281/zenodo.7711810.
+- Archive: `EuroSAT_RGB.zip`, approximately 94.7 MB, containing 27,000 RGB samples.
+- Publisher MD5: `f46e308c4d50d4bf32fedad2d3d62f3b`; verified before import.
+- Local archive: `data/downloads/EuroSAT_RGB.zip`.
+- Imported selection: 100 images per class, ten classes, seed 42; 1,000 scenes total.
+- Per-image filenames, labels, scene IDs and staging outcomes: `data/eurosat-manifest.json`.
+- The dataset publisher refers users to Copernicus Sentinel data terms. Preserve source attribution and review those terms for downstream use. This project does not invent an additional dataset license.
 
-All foundation models employed in GeoSearch AI are approved open-weight architectures, pre-staged locally for air-gapped evaluation.
+The RGB JPEG import supplies no verified per-image acquisition date, coordinate or geotransform. These fields remain absent. Published classes are reference annotations, not model predictions. EuroSAT is excluded from temporal comparisons.
 
-| Component | Model & Architecture | Parameter Count | Source Repository | License | Weight Checksum / Format | Representational Axis |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Semantic Retrieval** | **RemoteCLIP** (ViT-L/14) | ~304M | `chendelong/RemoteCLIP` (IEEE TGRS) | MIT | OpenCLIP PyTorch (`.pt`) | Natural language free-text & image-to-image similarity |
-| **Temporal Sequence** | **Prithvi-EO-2.0** (3D ViT) | ~100M - 300M | `ibm-nasa-geospatial/Prithvi-100M` | Apache-2.0 | HuggingFace Safetensors | Multi-temporal spectral evolution & change onset |
-| **Multi-Sensor Fusion** | **SkySense++** (Cross-Attention) | ~200M | `AI4EO/SkySense` (Nature Mach. Intell.) | Apache-2.0 | Dual-Branch Safetensors | Co-registered Sentinel-1 SAR & Sentinel-2 Optical alignment |
-| **Change Segmentation** | **ChangeFormer** | ~41M | `wgcban/ChangeFormer` | MIT | Siamese Transformer (`.pt`) | Multi-scale pixel-level change probability heatmaps |
-| **Query Understanding** | **Qwen3-0.6B** | 0.6B | `Qwen/Qwen3-0.6B` | Apache-2.0 | HuggingFace GGUF / Safetensors | Natural language filter parsing & evidence grounded Q&A |
-| **Visual Captioning** | **BLIP Image Captioning** | ~224M | `Salesforce/blip-image-captioning-base` | BSD-3-Clause | PyTorch `.bin` | Automated ingestion description generation |
+## Models and algorithms actually running
 
----
+No neural checkpoints were downloaded or staged as part of this work. The local inventory reports missing model weights.
 
-## 2. Pretraining & Benchmark Datasets
+| Function | Active implementation |
+| --- | --- |
+| Text search | Word-based metadata and class-label retrieval |
+| Image similarity | Statistical image features and cosine ranking |
+| Vector retrieval | Local persistent vector store with exact cosine scanning |
+| Visual grouping | Full-dimensional k-means; NumPy implementation when scikit-learn is absent |
+| Change detection | Quality-aware image-difference baseline on compatible scene pairs |
+| Query parsing | Local rule-based fallback |
+| Captioning | Supplied metadata and filenames; no BLIP predictions |
 
-Foundation models were pretrained exclusively on open scientific Earth-observation corpuses:
+Optional model adapters remain experimental. Source registry entries in `config/config.yaml` are not evidence of installed, licensed, compatible or evaluated checkpoints. Verify checkpoint revision, architecture, input bands, preprocessing and native embedding dimensions before staging. See [methodology](METHODOLOGY.md).
 
-| Dataset | Modality | Provider / Source | License | Associated Model |
-| :--- | :--- | :--- | :--- | :--- |
-| **RSICD / RSITMD** | Optical Multispectral + Captions | IEEE Geoscience & Remote Sensing Society | CC BY 4.0 | RemoteCLIP |
-| **Harmonized Landsat-Sentinel (HLS)** | 30m / 10m Multi-temporal time-series | NASA LP DAAC & USGS | Public Domain / US Gov Open Data | Prithvi-EO-2.0 |
-| **Copernicus Sentinel-1 SAR** | C-band Synthetic Aperture Radar (GRD) | European Space Agency (ESA) | Copernicus Open Access License | SkySense++ |
-| **Copernicus Sentinel-2 MSI** | 13-band Optical / SWIR Surface Reflectance | European Space Agency (ESA) | Copernicus Open Access License | SkySense++, ChangeFormer |
-| **ISRO Bhuvan Open Products** | Optical Imagery Archives | ISRO / National Remote Sensing Centre (NRSC) | Open Government Data (OGD) India | Evaluation Archive |
+## Audit and reproducibility
 
----
+SQLite stores scene/tile identifiers, processing steps and review decisions. Change exports carry recorded provenance. The application does not claim cryptographic hashes for every tile or model artifact; only the EuroSAT archive checksum above was verified against a publisher value.
 
-## 3. Physical Preprocessing & Ingestion Provenance
-
-1. **Spectral Indices Computed at Chip Ingestion:**
-   - **NDVI:** $(NIR - Red) / (NIR + Red)$
-   - **NDWI:** $(Green - NIR) / (Green + NIR)$
-   - **NDBI:** $(SWIR - NIR) / (SWIR + NIR)$
-   - **EVI:** $2.5 \times (NIR - Red) / (NIR + 6Red - 7.5Blue + 1)$
-2. **Atmospheric & Illumination Handling:** Dark Object Subtraction (DOS) and Cumulative Distribution Function (CDF) histogram matching across temporal acquisitions.
-3. **Geometric Fidelity:** Affine geotransform matrices and EPSG Coordinate Reference Systems (CRS) preserved for every $256\times256$ tile chip.
-4. **Sub-Pixel Co-Registration:** Normalized Cross-Correlation (NCC) / Enhanced Correlation Coefficient (ECC) alignment computed per bi-temporal pair.
-5. **SAR Preprocessing:** Radiometric calibration to Sigma-0 backscatter ($\text{dB}$) followed by adaptive $5\times5$ Lee speckle filtering.
-
----
-
-## 4. Evaluation & Air-Gap Compliance Statement
-
-- **Network Isolation:** GeoSearch AI operates with `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
-- **Zero API Telemetry:** No external network sockets or third-party cloud APIs are queried during ingestion, embedding, FAISS search, or change inference.
-- **Audit Logging:** Every analyst action (Confirm, Reject, Re-label) and automated pipeline transformation step is recorded in SQLite with cryptographic SHA-256 hashes of tile artifacts and model descriptors.
+The current work is a local development implementation. It does not establish organizational affiliation, certification, operational approval, formal air-gap compliance or production model accuracy. The former unsupported declarations have been removed.

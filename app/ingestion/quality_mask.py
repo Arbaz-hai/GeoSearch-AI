@@ -64,13 +64,14 @@ def quality_mask(image: np.ndarray, sensor: str, cloud_threshold: float = 0.65, 
     if values.shape[0] >= 10:
         probability = s2cloudless_probability(values, cloud_threshold)
         valid &= probability <= cloud_threshold
-    else:
+    elif cloud_threshold < 1.0:
         # Standard RGB / 3-4 band image: mask only true saturated blown-out white regions
-        brightness = np.nanmean(values[:3], axis=0) if values.ndim == 3 else values
+        visible = np.nan_to_num(values[:3]) if values.ndim == 3 else np.nan_to_num(values)[None]
+        brightness = visible.mean(axis=0)
         # If image is scaled 0-255 or 0-1
-        is_255 = float(np.nanmax(values)) > 2.0
+        is_255 = float(np.max(np.nan_to_num(values))) > 2.0
         sat_val = 250.0 if is_255 else 0.98
-        is_cloud = (brightness >= sat_val) & (np.nanstd(values[:3], axis=0) < (5.0 if is_255 else 0.05))
+        is_cloud = (brightness >= sat_val) & (visible.std(axis=0) < (5.0 if is_255 else 0.05))
         valid &= ~is_cloud
 
     return valid

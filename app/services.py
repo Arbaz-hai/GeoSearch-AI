@@ -102,6 +102,7 @@ def create_services(settings: Settings) -> ApplicationServices:
         feedback=FeedbackDataset(settings.data_dir / "training_data"),
     )
 
+    search.regions = services.ingest.regions
     _log_model_status(settings)
     return services
 

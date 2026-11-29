@@ -95,8 +95,24 @@ class ClusterPipeline:
             from sklearn.cluster import KMeans
             return KMeans(n_clusters=k, n_init="auto", random_state=42).fit_predict(vectors)
         except Exception:
-            order = np.argsort(vectors[:, 0])
-            labels = np.zeros(n, dtype=int)
-            for rank, idx in enumerate(order):
-                labels[idx] = min(k - 1, rank * k // n)
+            # Deterministic Lloyd k-means using every feature. Sorting by one
+            # coordinate is not clustering and can hide meaningful structure.
+            values = np.asarray(vectors, dtype=np.float64)
+            centers = [values[np.random.default_rng(42).integers(n)]]
+            for _ in range(1, k):
+                distance = np.min(np.stack([np.sum((values - c) ** 2, axis=1) for c in centers]), axis=0)
+                if distance.max() < 1e-12:
+                    break
+                centers.append(values[int(np.argmax(distance))])
+            centroids = np.stack(centers)
+            labels = np.full(n, -1, dtype=int)
+            for _ in range(50):
+                distances = (values ** 2).sum(axis=1, keepdims=True) + (centroids ** 2).sum(axis=1) - 2 * values @ centroids.T
+                updated = distances.argmin(axis=1)
+                if np.array_equal(updated, labels):
+                    break
+                labels = updated
+                for label in range(len(centroids)):
+                    if np.any(labels == label):
+                        centroids[label] = values[labels == label].mean(axis=0)
             return labels

@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-11-25T08:36:40.701978+00:00",
+  "scene_count": 1000,
+  "tile_count": 1000,
+  "complete_vector_pairs": 1000,
+  "preview_files_present": 1000,
+  "categories": {
+    "Annual crop": 100,
+    "Forest": 100,
+    "Herbaceous vegetation": 100,
+    "Highway": 100,
+    "Industrial": 100,
+    "Pasture": 100,
+    "Permanent crop": 100,
+    "Residential": 100,
+    "River": 100,
+    "Sea & lake": 100
+  },
+  "active_text_encoder": "local-statistical-fallback",
+  "vector_backend": "local-persistent-vector-store",
+  "label_lookup_checks": [
+    {
+      "query": "Annual crop",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 116.9
+    },
+    {
+      "query": "Forest",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 82.9
+    },
+    {
+      "query": "Herbaceous vegetation",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 97.2
+    },
+    {
+      "query": "Highway",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 95.4
+    },
+    {
+      "query": "Industrial",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 128.8
+    },
+    {
+      "query": "Pasture",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 136.7
+    },
+    {
+      "query": "Permanent crop",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 95.1
+    },
+    {
+      "query": "Residential",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 159.1
+    },
+    {
+      "query": "River",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 128.3
+    },
+    {
+      "query": "Sea & lake",
+      "label_lookup_precision_at_10": 1.0,
+      "latency_ms": 163.6
+    }
+  ],
+  "image_retrieval": {
+    "queries": 20,
+    "same_class_precision_at_10": 0.59,
+    "protocol": "First two source IDs per class; exclude query itself; class labels used only for scoring."
+  },
+  "limitations": [
+    "Label lookup checks use searchable supplied labels and are NOT zero-shot semantic accuracy.",
+    "Image result is a small deterministic in-library baseline, not a held-out estimate.",
+    "No temporal accuracy was measured: EuroSAT RGB does not supply time-matched pairs.",
+    "Foundation model weights are not installed; no neural-model performance is claimed."
+  ]
+}

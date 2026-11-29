@@ -1,13 +1,21 @@
 const API_BASE = '';  // empty = use Vite proxy (/api → localhost:7860)
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  const token = localStorage.getItem('geosearch-token');
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
     ...options,
+    headers: {
+      ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options?.headers,
+    },
   });
   if (!response.ok) {
-    const text = await response.text().catch(() => 'Unknown error');
-    throw new Error(`API error ${response.status}: ${text}`);
+    const data = await response.json().catch(() => null);
+    const detail = data?.detail;
+    throw new Error(typeof detail === 'string' ? detail : Array.isArray(detail)
+      ? detail.map((item: {msg: string}) => item.msg).join('. ')
+      : `Request failed (${response.status}). Please try again.`);
   }
   return response.json();
 }

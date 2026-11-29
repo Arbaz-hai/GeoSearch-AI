@@ -42,6 +42,7 @@ class SearchPipeline:
         self.text_encoder = text_encoder
         self.visual_encoder = visual_encoder
         self.query_parser = query_parser
+        self.regions = None
 
 
     def search_text(self, query: str, limit: int = 20, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -66,16 +67,15 @@ class SearchPipeline:
 
         embedding = self.text_encoder.encode_text(query)
 
-        raw_matches = self.vectors.search(
+        raw_matches = [] if "fallback" in embedding.backend else self.vectors.search(
             self.settings.semantic_collection,
             embedding.vector,
             max(limit * 6, 120),
             filters,
         )
-        print(f"[SEARCH_DEBUG] query='{query}' raw_matches={len(raw_matches)} filters={filters}", flush=True)
 
-        lexical = self._lexical_candidates(query, filters)
-        print(f"[SEARCH_DEBUG] lexical={len(lexical)}", flush=True)
+        scenes, tiles = self.metadata.search_snapshot()
+        lexical = self._lexical_candidates(query, filters, scenes, tiles)
 
         candidates: dict[str, dict[str, Any]] = {}
         for match in raw_matches:
@@ -92,24 +92,37 @@ class SearchPipeline:
                     "tile_id": tile["id"],
                     "description": tile.get("description", ""),
                 }
-                candidates[tile["id"]] = {"id": tile["semantic_point_id"], "score": 0.65 + 0.15 * lex_score, "payload": payload}
+                candidates[tile["id"]] = {"id": tile["semantic_point_id"], "score": lex_score, "payload": payload}
 
+        # Use the same local CLIP index as chat for descriptions without enough metadata matches.
+        region_matches = False
+        if self.regions and self.regions.staged and len(candidates) < limit:
+            hits = {hit["scene_id"]: hit for hit in self.regions.search(query, limit=limit*2) if hit["score"] >= 0.20}
+            for tile in tiles.values():
+                hit = hits.get(tile["scene_id"])
+                scene = scenes.get(tile["scene_id"])
+                if not hit or not scene or not self._matches_filters(tile, scene, filters or {}):
+                    continue
+                hits.pop(tile["scene_id"])
+                if tile["id"] not in candidates:
+                    candidates[tile["id"]] = {"score":hit["score"],"payload":{"tile_id":tile["id"]},"region_clip":True}
+                    region_matches = True
         sorted_matches = sorted(candidates.values(), key=lambda m: m["score"], reverse=True)
-        print(f"[SEARCH_DEBUG] candidates={len(candidates)} calling _format_results_scene_level", flush=True)
-        results = self._format_results_scene_level(sorted_matches, "text", embedding.backend, query)[:limit]
-        print(f"[SEARCH_DEBUG] formatted results={len(results)}", flush=True)
+        results = self._format_results_scene_level(sorted_matches, "text", embedding.backend, query, scenes, tiles)[:limit]
 
         if results:
             status = f"Found **{len(results)}** result(s)."
             if query_interpretation:
                 status = f"{query_interpretation}  \n{status}"
-            return {"results": results, "status": status, "matched": True, "query_parsed": parsed_query}
+            return {"results": results, "status": status, "matched": True, "query_parsed": parsed_query,
+                    "method": "hybrid" if region_matches or "fallback" not in embedding.backend else "metadata"}
 
         return {
             "results": [],
             "status": "No matching imagery is indexed yet. Ingest a file, folder, or ZIP then try again.",
             "matched": False,
             "query_parsed": parsed_query,
+            "method": "metadata" if "fallback" in embedding.backend else "hybrid",
         }
 
 
@@ -181,10 +194,15 @@ class SearchPipeline:
             values = image
         elif isinstance(image, Image.Image):
             values = np.asarray(image)
+            if values.ndim == 3:
+                return np.moveaxis(values, -1, 0).astype(np.float32)
         else:
-            values = np.asarray(Image.open(image))
+            from app.ingestion.tiler import read_scene
+            return read_scene(image).image
         if values.ndim == 3:
-            return np.moveaxis(values, -1, 0).astype(np.float32)
+            if values.shape[0] not in {1, 3, 4, 13} and values.shape[-1] in {1, 3, 4}:
+                values = np.moveaxis(values, -1, 0)
+            return values.astype(np.float32)
         return values[np.newaxis, :, :].astype(np.float32)
 
     def _format_results_scene_level(
@@ -193,6 +211,8 @@ class SearchPipeline:
         mode: str,
         backend: str,
         query: str | None,
+        scenes_by_id=None,
+        tiles_by_id=None,
     ) -> list[dict[str, Any]]:
         """
         Format and deduplicate results at the SCENE level.
@@ -200,6 +220,11 @@ class SearchPipeline:
         """
         tile_cache: dict[str, dict[str, Any]] = {}
         scene_best: dict[str, dict[str, Any]] = {}
+        if tiles_by_id is None:
+            tiles_by_id = {tile["id"]: tile for tile in self.metadata.list_tiles()}
+        if scenes_by_id is None:
+            scenes_by_id = {scene["id"]: scene for scene in self.metadata.list_scenes()}
+        feedback = self.metadata.feedback_biases()
 
         for match in matches:
             tile_id = match["payload"].get("tile_id")
@@ -207,24 +232,22 @@ class SearchPipeline:
                 continue
             tile_cache[tile_id] = match
 
-            tile = self.metadata.get_tile(tile_id)
+            tile = tiles_by_id.get(tile_id)
             if tile is None:
-                print(f"[FORMAT_DEBUG] get_tile({tile_id}) is None!", flush=True)
                 continue
-            scene = self.metadata.get_scene(tile["scene_id"])
+            scene = scenes_by_id.get(tile["scene_id"])
             if scene is None:
-                print(f"[FORMAT_DEBUG] get_scene({tile['scene_id']}) is None!", flush=True)
                 continue
 
             similarity = float(match["score"])
-            feedback_bias = self.metadata.feedback_bias(tile_id)
+            feedback_bias = feedback.get(tile_id, 0.0)
             cloud_cover = float(scene["metadata"].get("cloud_cover", scene["metadata"].get("cloud_coverage", 0)) or 0)
             quality_score = max(0.0, 1.0 - cloud_cover / 100.0) * float(tile.get("valid_fraction", 1.0))
             combined_score = round(0.80 * similarity + 0.10 * quality_score + feedback_bias, 5)
 
             result = {
                 "tile_id": tile["id"],
-                "scene_id": scene["source_id"] if scene else tile["scene_id"],
+                "scene_id": scene["id"],
                 "scene_uuid": scene["id"] if scene else tile["scene_id"],
                 "source_id": scene["source_id"],
                 "source_name": Path(scene["source_path"]).name if scene.get("source_path") else scene["source_id"],
@@ -232,6 +255,8 @@ class SearchPipeline:
                 "acquisition_time": scene["metadata"].get("acquisition_time", ""),
                 "sensor": scene["sensor"],
                 "dataset": scene["metadata"].get("dataset", scene["sensor"]),
+                "category": scene["metadata"].get("category", "Unclassified"),
+                "title": scene["metadata"].get("title", scene["source_id"]),
                 "resolution": scene["metadata"].get("resolution", scene["metadata"].get("GSD", "")),
                 "cloud_cover": cloud_cover,
                 "crs": tile.get("crs", scene.get("crs", "EPSG:4326")),
@@ -253,7 +278,8 @@ class SearchPipeline:
                 ),
                 "caption": scene["metadata"].get("caption", ""),
                 "ingestion_time": scene["created_at"],
-                "embedding_model": backend,
+                "embedding_model": "Region CLIP" if match.get("region_clip") else backend,
+                "category": scene["metadata"].get("category"),
                 "captioning_model": "BLIP" if scene["metadata"].get("caption") else "Not available",
                 "source_path": scene.get("source_path", ""),
                 "provenance": build_provenance(
@@ -272,7 +298,7 @@ class SearchPipeline:
         return [{**r, "rank": rank} for rank, r in enumerate(ordered, start=1)]
 
     def _lexical_candidates(
-        self, query: str, filters: dict[str, Any] | None
+        self, query: str, filters: dict[str, Any] | None, scenes, tiles
     ) -> list[tuple[dict[str, Any], dict[str, Any], float]]:
         terms = [
             t for t in re.findall(r"[a-z0-9]+", query.lower())
@@ -284,8 +310,8 @@ class SearchPipeline:
         if not terms:
             return []
         results: list[tuple[dict[str, Any], dict[str, Any], float]] = []
-        for tile in self.metadata.list_tiles():
-            scene = self.metadata.get_scene(tile["scene_id"])
+        for tile in tiles.values():
+            scene = scenes.get(tile["scene_id"])
             if scene is None or not self._matches_filters(tile, scene, filters or {}):
                 continue
             haystack = " ".join([
@@ -294,13 +320,16 @@ class SearchPipeline:
                 str(scene["metadata"].get("description", "")),
                 str(scene["metadata"].get("caption", "")),
             ]).lower()
-            matched = sum(1 for t in terms if t in haystack)
+            words = set(re.findall(r"[a-z0-9]+", haystack))
+            matched = sum(1 for t in terms if t in words)
             if matched:
                 results.append((tile, scene, matched / len(terms)))
         return sorted(results, key=lambda x: x[2], reverse=True)
 
     @staticmethod
     def _matches_filters(tile: dict[str, Any], scene: dict[str, Any], filters: dict[str, Any]) -> bool:
+        if (filters.get("date_start") or filters.get("date_end")) and not scene["acquisition_date"]:
+            return False
         if filters.get("sensor") and scene["sensor"] != filters["sensor"]:
             return False
         if filters.get("date_start") and scene["acquisition_date"] < str(filters["date_start"]):
@@ -309,6 +338,8 @@ class SearchPipeline:
             return False
         bbox = filters.get("bbox")
         bounds = tile.get("bounds", [])
+        if bbox and len(bounds) != 4:
+            return False
         if bbox and len(bounds) == 4:
             if not (bounds[0] <= bbox[2] and bounds[2] >= bbox[0] and
                     bounds[1] <= bbox[3] and bounds[3] >= bbox[1]):

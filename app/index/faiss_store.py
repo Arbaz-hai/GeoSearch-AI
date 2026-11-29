@@ -1,92 +1,52 @@
+"""Optional persistent cosine index; the application uses QdrantStore for retrieval."""
 from __future__ import annotations
+
 import json
-import logging
+import threading
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-# Assuming logger is defined elsewhere in your file
-logger = logging.getLogger(__name__)
 
-    def _index_path(self, collection: str) -> Path:
-        return self.index_dir / f"faiss_{collection}.bin"
+class FaissStore:
+    COLLECTIONS = ("visual", "temporal", "sar_optical")
 
-    def _meta_path(self, collection: str) -> Path:
-        return self.index_dir / f"faiss_{collection}_meta.json"
+    def __init__(self, index_dir: str | Path, dimension: int = 512):
+        self.index_dir = Path(index_dir)
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        self.dimension = dimension
+        self.lock = threading.RLock()
+        self.path = self.index_dir / "records.json"
+        self.records = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.backend = "numpy-exact-cosine"
 
-    def _load_all(self) -> None:
-        for col in self.COLLECTIONS:
-            self._load_collection(col)
+    def upsert(self, collection: str, point_id: str, vector: np.ndarray,
+               payload: dict[str, Any] | None = None) -> bool:
+        values = np.asarray(vector, dtype=np.float32).reshape(-1)
+        if values.size != self.dimension:
+            raise ValueError(f"Expected {self.dimension} dimensions, got {values.size}")
+        values = values / max(float(np.linalg.norm(values)), 1e-12)
+        with self.lock:
+            self.records.setdefault(collection, {})[point_id] = {
+                "vector": values.tolist(), "payload": payload or {},
+            }
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.records), encoding="utf-8")
+            temporary.replace(self.path)
+        return True
 
-    def _load_collection(self, collection: str) -> None:
-        idx_path = self._index_path(collection)
-        meta_path = self._meta_path(collection)
+    def search(self, collection: str, vector: np.ndarray, limit: int = 20) -> list[dict]:
+        values = np.asarray(vector, dtype=np.float32).reshape(-1)
+        if values.size != self.dimension:
+            raise ValueError("Query dimension does not match index")
+        values /= max(float(np.linalg.norm(values)), 1e-12)
+        with self.lock:
+            results = [{"id": key, "score": float(np.dot(values, record["vector"])),
+                        "payload": record["payload"]}
+                       for key, record in self.records.get(collection, {}).items()]
+        return sorted(results, key=lambda item: item["score"], reverse=True)[:limit]
 
-        self._id_maps[collection] = []
-        self._payloads[collection] = {}
-
-        try:
-            import faiss
-            if idx_path.exists() and meta_path.exists():
-                self._indexes[collection] = faiss.read_index(str(idx_path))
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                
-                self._id_maps[collection] = meta.get("ids", [])
-                self._payloads[collection] = meta.get("payloads", {})
-                
-                logger.info("Loaded FAISS index '%s' with %d entries", collection, self._indexes[collection].ntotal)
-            else:
-                self._indexes[collection] = faiss.IndexFlatIP(self.dimension)
-                logger.info("Created new FAISS IndexFlatIP for '%s'", collection)
-                
-        except Exception as err:
-            logger.warning("FAISS native unavailable or failed to load (%s); using fallback for %s", err, collection)
-            self._indexes[collection] = None
-
-    def upsert(
-        self, 
-        collection: str, 
-        point_id: str, 
-        vector: np.ndarray, 
-        payload: dict[str, Any] | None = None,
-    ) -> bool:
-        if collection not in self.COLLECTIONS:
-            logger.warning("Attempted to upsert into unknown collection: %s", collection)
-            return False
-
-        # Ensure vector is a 2D float32 array
-        vec = np.asarray(vector, dtype=np.float32).reshape(1, -1)
-
-        # STRICT DIMENSION CHECK
-        # Note: Interpolating or padding embedding vectors destroys their semantic meaning. 
-        # If dimensions mismatch, the upstream embedding pipeline needs adjustment.
-        if vec.shape[1] != self.dimension:
-            raise ValueError(
-                f"Dimension mismatch in collection '{collection}'. "
-                f"Expected {self.dimension}, got {vec.shape[1]}."
-            )
-
-        # L2 Normalize for Cosine Similarity (since we use IndexFlatIP)
-        norm = np.linalg.norm(vec)
-        if norm > 1e-8:
-            vec = vec / norm
-        else:
-            logger.warning("Zero vector provided for upsert on point_id: %s", point_id)
-
-        # Update index and metadata
-        if self._indexes.get(collection) is not None:
-            self._indexes[collection].add(vec)
-            
-            # Update ID mapping
-            if point_id not in self._id_maps[collection]:
-                self._id_maps[collection].append(point_id)
-                
-            # Update payloads
-            self._payloads[collection][point_id] = payload or {}
-            
-            # Persist changes to disk
-            self._persist(collection)
-            return True
-            
-        return False
+    def stats(self) -> dict:
+        return {"backend": self.backend, "collections": {
+            name: len(self.records.get(name, {})) for name in self.COLLECTIONS}}

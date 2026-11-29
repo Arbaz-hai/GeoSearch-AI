@@ -14,5 +14,5 @@ def test_incremental_ingest_preserves_existing_vectors_and_searches_new_scene(se
     assert original_ids.issubset(current_ids)
     assert len(current_ids) > len(original_ids)
     found = services.search.search_image(second, limit=1)
-    assert found and found[0]["scene_id"] == "area_2023-02-15"
+    assert found and found[0]["scene_id"] == result["scene"]["id"]
     assert result["change_events"]

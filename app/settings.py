@@ -107,6 +107,8 @@ class Settings:
 
 def load_settings(config_path: str | Path | None = None) -> Settings:
     root_dir = Path(__file__).resolve().parents[1]
+    from dotenv import load_dotenv
+    load_dotenv(root_dir / ".env")
     source = Path(config_path or os.getenv("SAT_CHANGE_CONFIG", root_dir / "config" / "config.yaml"))
     source = source if source.is_absolute() else root_dir / source
     config = _load_yaml(source)

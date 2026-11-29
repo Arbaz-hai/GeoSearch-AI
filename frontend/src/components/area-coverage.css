@@ -1,0 +1,35 @@
+.cover-results { border-top: 1px solid var(--line, #d9e2dd); margin-top: 1.25rem; padding-top: 1.25rem; }
+.cover-controls { flex-wrap: wrap; }
+.cover-controls .field { min-width: 9rem; }
+.cover-metrics { display: flex; flex-wrap: wrap; gap: 1.25rem 3rem; margin-bottom: 1.35rem; }
+.cover-metrics > div { display: grid; gap: .18rem; }
+.cover-metrics strong { color: #214c3c; font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.15; font-weight: 550; font-variant-numeric: tabular-nums; }
+.cover-metrics span, .cover-results figcaption { color: #53675d; font-size: .82rem; }
+.cover-layers { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .8rem; }
+.cover-layers button { padding: .45rem .75rem; border-radius: 4px; border: 1px solid #d1ddd5; color: #365641; font-size: .8rem; }
+.cover-layers button[aria-pressed="true"] { background: #234c3c; border-color: #234c3c; color: white; }
+.pair-panel .cover-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.pair-panel .cover-photos.single { grid-template-columns: minmax(0,1fr); }
+.cover-photos figure { margin: 0; min-width: 0; }
+.pair-panel .cover-photos img { width: 100%; max-height: 24rem; aspect-ratio: auto; object-fit: contain; background: #e9eeeb; border-radius: 5px; }
+.cover-photos figcaption { margin-top: .25rem; }
+.cover-results h3 { margin: 1.25rem 0 .25rem; }
+.cover-label { display: inline-flex; align-items: center; gap: .5rem; }
+.cover-label i { display: inline-block; width: .72rem; height: .72rem; border-radius: 2px; box-shadow: inset 0 0 0 1px #0002; }
+.cover-table { width: 100%; border-collapse: collapse; margin: .8rem 0; font-size: .88rem; font-variant-numeric: tabular-nums; color: #2e473a; }
+.cover-table th, .cover-table td { padding: .5rem .3rem; border-bottom: 1px solid #dce5df; text-align: right; }
+.cover-table th:first-child { text-align: left; }
+.cover-table th { font-weight: 500; }
+.cover-table thead th { color: #53685b; font-size: .78rem; }
+.cover-reference { margin: 1.1rem 0; padding: .75rem 1rem; border-left: 3px solid #75937c; background: #f0f5f2; }
+.cover-reference h4 { margin: 0 0 .2rem; }
+.cover-reference p, .cover-answer, .scene-coverage p { font-size: .85rem; line-height: 1.55; }
+.cover-answer { white-space: pre-line; }
+.scene-coverage .field { margin: .75rem 0; }
+@media (max-width: 480px) {
+  .cover-table { font-size: .77rem; }
+  .cover-table th, .cover-table td { padding: .45rem .12rem; }
+  .cover-layers button { padding: .4rem .5rem; }
+  .cover-controls .field { min-width: min(100%, 10rem); }
+}
+

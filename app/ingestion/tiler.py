@@ -55,13 +55,15 @@ def infer_sensor(path: str | Path, metadata: dict[str, Any] | None = None) -> st
 
 def infer_acquisition_date(path: str | Path, metadata: dict[str, Any] | None = None) -> str:
     values = metadata or {}
+    if "acquisition_date" in values and not values["acquisition_date"]:
+        return ""
     for key in ["acquisition_date", "datetime", "date", "TIFFTAG_DATETIME"]:
         if values.get(key):
             return str(values[key])[:10]
     match = re.search(r"(20\d{2})[-_]?([01]\d)[-_]?([0-3]\d)", Path(path).name)
     if match:
         return f"{match.group(1)}-{match.group(2)}-{match.group(3)}"
-    return datetime.fromtimestamp(Path(path).stat().st_mtime).date().isoformat()
+    return ""
 
 
 def _scene_id(path: Path) -> str:
@@ -69,7 +71,7 @@ def _scene_id(path: Path) -> str:
     return f"{path.stem}-{digest}"
 
 
-def _read_with_rasterio(path: Path) -> SceneRaster:
+def _read_with_rasterio(path: Path, max_edge: int | None = None) -> SceneRaster:
     import rasterio
     from rasterio.errors import NotGeoreferencedWarning
 
@@ -77,11 +79,17 @@ def _read_with_rasterio(path: Path) -> SceneRaster:
         warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
         dataset = rasterio.open(path)
     with dataset:
-        image = dataset.read().astype(np.float32)
-        transform = tuple(dataset.transform)[:6]
+        scale = min(1, max_edge / max(dataset.width, dataset.height)) if max_edge else 1
+        width, height = max(1, round(dataset.width * scale)), max(1, round(dataset.height * scale))
+        image = dataset.read(out_shape=(dataset.count, height, width), out_dtype="float32",
+                             resampling=rasterio.enums.Resampling.bilinear)
+        transform = tuple(dataset.transform * dataset.transform.scale(dataset.width / width, dataset.height / height))[:6]
         bounds = (dataset.bounds.left, dataset.bounds.bottom, dataset.bounds.right, dataset.bounds.top)
         tags = {str(key): str(value) for key, value in dataset.tags().items()}
-        crs = str(dataset.crs or "EPSG:4326")
+        crs = str(dataset.crs or "")
+        if not crs:
+            bounds = ()
+        tags["georeferenced"] = bool(crs)
     return SceneRaster(
         scene_id=_scene_id(path),
         source_path=path,
@@ -95,8 +103,14 @@ def _read_with_rasterio(path: Path) -> SceneRaster:
     )
 
 
-def _read_with_pillow(path: Path) -> SceneRaster:
-    image = np.asarray(Image.open(path)).astype(np.float32)
+def _read_with_pillow(path: Path, max_edge: int | None = None) -> SceneRaster:
+    with Image.open(path) as original:
+        original_width, original_height = original.size
+        if max_edge:
+            original.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        if original.mode in {"P", "CMYK", "RGBA"}:
+            original = original.convert("RGB")
+        image = np.asarray(original).astype(np.float32)
     if image.ndim == 2:
         image = image[np.newaxis, :, :]
     else:
@@ -104,15 +118,18 @@ def _read_with_pillow(path: Path) -> SceneRaster:
     height, width = image.shape[-2:]
     sidecar_path = path.with_suffix(".geo.json")
     sidecar = json.loads(sidecar_path.read_text(encoding="utf-8")) if sidecar_path.exists() else {}
-    transform = tuple(sidecar.get("transform", [1.0, 0.0, 0.0, 0.0, -1.0, float(height)]))
-    bounds = tuple(sidecar.get("bounds", tile_bounds(transform, 0, 0, height, width)))
+    a, b, c, d, e, f = sidecar.get("transform", [1, 0, 0, 0, -1, original_height])
+    sx, sy = original_width / width, original_height / height
+    transform = (a * sx, b * sy, c, d * sx, e * sy, f)
+    bounds = tuple(sidecar.get("bounds", ()))
     metadata = dict(sidecar.get("metadata", {}))
+    metadata["georeferenced"] = bool(bounds and sidecar.get("crs"))
     return SceneRaster(
         scene_id=_scene_id(path),
         source_path=path,
         image=image,
         transform=transform,
-        crs=str(sidecar.get("crs", "EPSG:4326")),
+        crs=str(sidecar.get("crs", "")),
         bounds=bounds,
         acquisition_date=infer_acquisition_date(path, metadata),
         sensor=infer_sensor(path, metadata),
@@ -120,14 +137,16 @@ def _read_with_pillow(path: Path) -> SceneRaster:
     )
 
 
-def read_scene(path: str | Path) -> SceneRaster:
+def read_scene(path: str | Path, max_edge: int | None = None) -> SceneRaster:
     source_path = Path(path).resolve()
     if not source_path.exists():
         raise FileNotFoundError(source_path)
+    if source_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        return _read_with_pillow(source_path, max_edge)
     try:
-        return _read_with_rasterio(source_path)
+        return _read_with_rasterio(source_path, max_edge)
     except (ModuleNotFoundError, RuntimeError, ValueError):
-        return _read_with_pillow(source_path)
+        return _read_with_pillow(source_path, max_edge)
 
 
 def tile_bounds(transform: tuple[float, float, float, float, float, float], row: int, col: int, height: int, width: int) -> tuple[float, float, float, float]:

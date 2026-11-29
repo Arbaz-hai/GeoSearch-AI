@@ -18,7 +18,7 @@ from app.ingestion.descriptions import describe_scene, describe_tile
 from app.ingestion.normalize import histogram_match, normalize_reflectance
 from app.ingestion.quality_mask import apply_quality_mask, quality_mask, valid_fraction
 from app.ingestion.captioning import LocalImageCaptioner
-from app.ingestion.tiler import TilePatch, read_scene, save_scene_preview, save_tile
+from app.ingestion.tiler import TilePatch, read_scene, save_scene_preview, save_tile, to_wgs84_bounds
 from app.settings import Settings
 from app.utils.provenance import build_provenance, processing_step
 
@@ -42,6 +42,8 @@ class IngestPipeline:
         self.text_encoder = text_encoder
         self.visual_encoder = visual_encoder
         self.captioner = LocalImageCaptioner(settings.model_path("blip"), settings.offline_mode)
+        from app.index.regions import RegionIndex
+        self.regions = RegionIndex(settings)
 
     @staticmethod
     def _stable_id(value: str) -> str:
@@ -57,7 +59,7 @@ class IngestPipeline:
         emit = progress or (lambda _: None)
         source = Path(source_path).resolve()
         emit(f"Reading {source.name}")
-        scene = read_scene(source)
+        scene = read_scene(source, max_edge=512)
         scene_source_id = source_id or scene.metadata.get("source_id") or source.stem
         scene_description, semantic_tags = describe_scene(source, scene.acquisition_date, scene.sensor, scene.metadata)
         caption = self.captioner.caption(scene.image)
@@ -72,8 +74,17 @@ class IngestPipeline:
             scene_source_id = f"{scene_source_id}-{location_suffix}"
             existing = self.metadata.scene_by_source(scene_source_id, scene.acquisition_date)
         if existing:
-            emit(f"Skipped duplicate {scene_source_id} acquired {scene.acquisition_date}")
-            return {"status": "duplicate", "scene": existing, "tiles_indexed": 0, "change_events": []}
+            tiles = self.metadata.list_tiles(existing["id"])
+            complete = bool(tiles) and all(
+                self.vectors.get(self.settings.semantic_collection, t["semantic_point_id"])
+                and self.vectors.get(self.settings.visual_collection, t["visual_point_id"])
+                for t in tiles
+            )
+            if complete:
+                self.regions.add([existing])
+                emit(f"Skipped duplicate {scene_source_id} acquired {scene.acquisition_date}")
+                return {"status": "duplicate", "scene": existing, "tiles_indexed": 0, "change_events": []}
+            emit(f"Repairing interrupted ingestion of {scene_source_id}")
         scene_id = self._stable_id(f"scene:{scene_source_id}:{scene.acquisition_date}")
         scene_provenance = build_provenance(
             [scene_source_id],
@@ -103,13 +114,8 @@ class IngestPipeline:
             mask = quality_mask(scene.image, scene.sensor, self.settings.cloud_probability_threshold)
             processed = normalize_reflectance(apply_quality_mask(scene.image, mask))
 
-        previous_tiles = self.metadata.tiles_at_grid(0, 0, end_date=scene.acquisition_date)
-        previous_tiles = [t for t in previous_tiles if t["scene_id"] != scene_id]
-        if previous_tiles:
-            reference = np.load(previous_tiles[-1]["tile_path"])
-            if reference.shape == processed.shape:
-                registered = coregister(reference, processed)
-                processed = histogram_match(registered.aligned, reference)
+        # Preserve each scene independently. Registration belongs to a verified
+        # temporal pair, never the most recently ingested unrelated image.
 
         tile = TilePatch(
             tile_id=f"{scene_id}/0_0",
@@ -119,11 +125,13 @@ class IngestPipeline:
             grid_col=0,
             transform=scene.transform,
             crs=scene.crs,
-            bounds=scene.bounds,
+            bounds=to_wgs84_bounds(scene.bounds, scene.crs) if scene.bounds else (),
         )
         array_path, preview_path = save_tile(tile, self.settings.tile_dir, preview_image=scene.image)
         tile_description = describe_tile(scene_description, processed, 0, 0)
-        semantic = self.text_encoder.encode_image(processed)
+        # Use the same input convention as query-image encoding. Normalization
+        # and cloud masking are retained separately for temporal analysis.
+        semantic = self.text_encoder.encode_image(scene.image)
         visual = self.visual_encoder.encode_image(processed)
         tile_id = self._stable_id(f"tile:{scene_id}:0:0")
         semantic_point_id = self._stable_id(f"semantic:{tile_id}")
@@ -133,7 +141,7 @@ class IngestPipeline:
             [
                 processing_step("quality_mask", details={"valid_fraction": valid_fraction(mask)}),
                 processing_step("radiometric_normalization"),
-                processing_step("coregistration" if previous_tiles else "coregistration_skipped"),
+                processing_step("coregistration_skipped"),
                 processing_step("semantic_embedding", details={"backend": semantic.backend}),
                 processing_step("visual_embedding", details={"backend": visual.backend}),
             ],
@@ -145,7 +153,7 @@ class IngestPipeline:
             "source_id": scene_source_id,
             "sensor": scene.sensor,
             "acquisition_date": scene.acquisition_date,
-            "bounds": list(scene.bounds) if scene.bounds else [],
+            "bounds": list(tile.bounds),
             "crs": scene.crs,
             "transform": list(scene.transform),
             "grid_row": 0,
@@ -164,7 +172,7 @@ class IngestPipeline:
                 "tile_path": str(array_path),
                 "preview_path": str(scene_preview),
                 "crs": scene.crs,
-                "bounds": scene.bounds,
+                "bounds": tile.bounds,
                 "transform": scene.transform,
                 "valid_fraction": valid_fraction(mask),
                 "semantic_point_id": semantic_point_id,
@@ -182,6 +190,7 @@ class IngestPipeline:
             from app.pipelines.change_pipeline import ChangePipeline
             change_events = ChangePipeline(self.settings, self.metadata, self.vectors).analyze_new_scene(scene_id)
 
+        self.regions.add([stored_scene])
         emit(f"Indexed {scene_source_id}")
         return {"status": "indexed", "scene": stored_scene, "tiles_indexed": 1, "change_events": change_events}
 
@@ -206,18 +215,22 @@ class IngestPipeline:
                 if not item.is_dir() and Path(item.filename).suffix.lower() in allowed
             ]
             total_size = sum(item.file_size for item in members)
-            if len(members) > 10_000 or total_size > 5 * 1024 ** 3:
-                raise ValueError("ZIP import is too large. Use fewer than 10,000 files and less than 5 GB uncompressed.")
+            if len(members) > 50_000 or total_size > 40 * 1024 ** 3:
+                raise ValueError("ZIP exceeds 50,000 entries or 40 GiB uncompressed.")
+            if shutil.disk_usage(self.settings.import_dir).free < total_size + 256 * 1024**2:
+                raise ValueError("Insufficient free space to extract this archive.")
             if not any(Path(item.filename).suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS for item in members):
                 raise ValueError("The ZIP contains no supported imagery files.")
             emit(f"Extracting {len(members)} supported file(s) from {archive.name}")
             for item in members:
                 relative = Path(item.filename)
-                if relative.is_absolute() or ".." in relative.parts:
+                if relative.anchor or ".." in relative.parts or ":" in item.filename:
                     raise ValueError("ZIP contains an unsafe file path.")
                 if (item.external_attr >> 16) & 0o170000 == 0o120000:
                     raise ValueError("ZIP contains a symbolic link, which is not supported.")
-                target = destination / relative
+                target = (destination / relative).resolve()
+                if not target.is_relative_to(destination.resolve()):
+                    raise ValueError("ZIP entry is outside the import directory.")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as src, target.open("wb") as out:
                     shutil.copyfileobj(src, out)

@@ -48,6 +48,10 @@ def infer_semantic_tags(source: Path, metadata: dict[str, Any]) -> list[str]:
     if isinstance(supplied, str):
         supplied = re.split(r"[,;]", supplied)
     tags = [str(tag).strip() for tag in supplied if str(tag).strip()] if isinstance(supplied, (list, tuple, set)) else []
+    if metadata.get("category") and metadata.get("label_source"):
+        # Published labels outrank filename heuristics. "Buildings" alone does
+        # not justify relabeling industrial imagery as residential.
+        return list(dict.fromkeys([*tags, str(metadata["category"])]))
     searchable = " ".join(
         [
             _clean_name(source),
@@ -58,7 +62,7 @@ def infer_semantic_tags(source: Path, metadata: dict[str, Any]) -> list[str]:
     ).lower()
     normalized = {tag.lower() for tag in tags}
     for label, aliases in _LABEL_ALIASES.items():
-        if label.lower() in normalized or any(alias in searchable for alias in aliases):
+        if label.lower() in normalized or any(re.search(r"\b" + re.escape(alias) + r"\b", searchable) for alias in aliases):
             tags.append(label)
             normalized.add(label.lower())
     return list(dict.fromkeys(tags))

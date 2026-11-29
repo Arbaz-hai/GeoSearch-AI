@@ -31,10 +31,18 @@ class ChangePipeline:
 
     @staticmethod
     def _overlaps(bounds: list[float], aoi: list[float] | None) -> bool:
-        return aoi is None or (
+        return len(bounds) == 4 and (aoi is None or (
             bounds[0] <= aoi[2] and bounds[2] >= aoi[0] and
             bounds[1] <= aoi[3] and bounds[3] >= aoi[1]
-        )
+        ))
+
+    def _coverage_key(self, tile: dict[str, Any]) -> tuple | None:
+        scene = self.metadata.get_scene(tile["scene_id"])
+        if (not scene or not scene["acquisition_date"] or len(tile["bounds"]) != 4
+                or not scene["crs"] or scene["metadata"].get("temporal_eligible") is False):
+            return None
+        return (scene["sensor"], tile["crs"], tuple(round(v, 6) for v in tile["bounds"]),
+                tuple(tile["transform"]), tile["grid_row"], tile["grid_col"])
 
     def _classify_change_type(
         self,
@@ -62,11 +70,16 @@ class ChangePipeline:
             raise KeyError(scene_id)
         results: list[dict[str, Any]] = []
         for after_tile in self.metadata.list_tiles(scene_id):
+            key = self._coverage_key(after_tile)
+            if key is None:
+                continue
             history = self.metadata.tiles_at_grid(
                 after_tile["grid_row"], after_tile["grid_col"],
                 end_date=scene["acquisition_date"],
             )
-            earlier = [t for t in history if t["scene_id"] != scene_id]
+            history = [t for t in history if self._coverage_key(t) == key]
+            earlier = [t for t in history if t["scene_id"] != scene_id
+                       and (self.metadata.get_scene(t["scene_id"]) or {}).get("acquisition_date", "") < scene["acquisition_date"]]
             if earlier:
                 result = self._compare(earlier[-1], after_tile, history)
                 if result:
@@ -77,13 +90,14 @@ class ChangePipeline:
         groups: dict[tuple[int, int], list[dict[str, Any]]] = {}
         for tile in self.metadata.list_tiles():
             scene = self.metadata.get_scene(tile["scene_id"])
+            key = self._coverage_key(tile)
             if (
-                scene is None
+                scene is None or key is None
                 or not start_date <= scene["acquisition_date"] <= end_date
                 or not self._overlaps(tile["bounds"], aoi)
             ):
                 continue
-            groups.setdefault((tile["grid_row"], tile["grid_col"]), []).append(tile)
+            groups.setdefault(key, []).append(tile)
         results: list[dict[str, Any]] = []
         for history in groups.values():
             history.sort(key=lambda t: (self.metadata.get_scene(t["scene_id"]) or {}).get("acquisition_date", ""))
@@ -99,6 +113,12 @@ class ChangePipeline:
         after_tile: dict[str, Any],
         history: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
+        if self._coverage_key(before_tile) is None or self._coverage_key(before_tile) != self._coverage_key(after_tile):
+            return None
+        before_scene = self.metadata.get_scene(before_tile["scene_id"])
+        after_scene = self.metadata.get_scene(after_tile["scene_id"])
+        if not before_scene or not after_scene or before_scene["acquisition_date"] >= after_scene["acquisition_date"]:
+            return None
         before_path = Path(before_tile["tile_path"])
         after_path = Path(after_tile["tile_path"])
         if not before_path.exists() or not after_path.exists():
@@ -106,6 +126,8 @@ class ChangePipeline:
 
         before = np.load(before_path)
         after = np.load(after_path)
+        if before.shape != after.shape:
+            return None
 
         # Harmonize spatial dimensions if slight resolution/cropping discrepancies exist
         min_h = min(before.shape[1], after.shape[1])

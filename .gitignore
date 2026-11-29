@@ -22,3 +22,7 @@ output/*
 *.pt
 *.pth
 *.ckpt
+frontend/node_modules/
+data/imports/
+data/eurosat-manifest.json
+data/references/

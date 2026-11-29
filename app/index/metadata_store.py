@@ -127,6 +127,9 @@ class MetadataStore:
         self.path = Path(database_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self._search_reader = None
+        self._search_snapshot = None
+        self._search_version = None
         self.initialize()
 
     @contextmanager
@@ -214,6 +217,13 @@ class MetadataStore:
         );
         CREATE INDEX IF NOT EXISTS idx_tiles_scene_grid ON tiles(scene_id, grid_row, grid_col);
         CREATE INDEX IF NOT EXISTS idx_scenes_date ON scenes(acquisition_date);
+        CREATE INDEX IF NOT EXISTS idx_scenes_label_lookup ON scenes(json_extract(metadata_json,'$.category'), id)
+          WHERE coalesce(json_extract(metadata_json,'$.label_source'),'') != '';
+        CREATE INDEX IF NOT EXISTS idx_scenes_catalog_facets ON scenes(
+          coalesce(json_extract(metadata_json,'$.category'),'Unclassified'),
+          coalesce(json_extract(metadata_json,'$.dataset'),'My imports'));
+        CREATE INDEX IF NOT EXISTS idx_scenes_dataset_page ON scenes(
+          coalesce(json_extract(metadata_json,'$.dataset'),'My imports'), source_id, id);
         CREATE INDEX IF NOT EXISTS idx_changes_status_confidence ON change_events(status, confidence DESC);
         """
         with self.lock, self._connect() as connection:
@@ -261,6 +271,76 @@ class MetadataStore:
         with self.lock, self._connect() as connection:
             row = connection.execute("SELECT * FROM scenes WHERE id=? OR source_id=? LIMIT 1", (scene_id, scene_id)).fetchone()
         return self._scene_record(row) if row else None
+
+    def refresh_scene_metadata(self, scene_id: str, metadata: dict[str, Any]) -> None:
+        """Update supplied descriptions without changing scene identity or dates."""
+        with self.lock, self._connect() as connection:
+            connection.execute("UPDATE scenes SET metadata_json=? WHERE id=?", (_dump(metadata), scene_id))
+            connection.execute("UPDATE tiles SET description=? WHERE scene_id=?", (metadata.get("description", ""), scene_id))
+            self._audit(connection, "scene", scene_id, "metadata_refreshed", None, {})
+
+    def save_area_coverage(self, scene_id, view, report):
+        with self.lock, self._connect() as conn:
+            conn.execute("UPDATE scenes SET metadata_json=json_set(metadata_json, ?, json(?)) WHERE id=?",
+                         (f"$.area_coverage.{view}", _dump(report), scene_id))
+
+    def labeled_scenes(self, category: str, limit: int):
+        with self.lock, self._connect() as connection:
+            rows = connection.execute("""
+                SELECT * FROM scenes WHERE json_extract(metadata_json,'$.category') = ?
+                AND coalesce(json_extract(metadata_json,'$.label_source'),'') != ''
+                ORDER BY id LIMIT ?""", (category, limit)).fetchall()
+        return [self._scene_record(row) for row in rows]
+
+    def labeled_ids(self, category):
+        with self.lock, self._connect() as conn:
+            return [row[0] for row in conn.execute("""SELECT id FROM scenes
+                WHERE json_extract(metadata_json,'$.category')=?
+                AND coalesce(json_extract(metadata_json,'$.label_source'),'')!=''""",(category,))]
+
+    def search_snapshot(self):
+        """Reuse parsed search records until any writer commits a catalog change."""
+        with self.lock:
+            if self._search_reader is None:
+                self._search_reader = sqlite3.connect(self.path, check_same_thread=False)
+                self._search_reader.row_factory = sqlite3.Row
+            reader = self._search_reader
+            with reader:
+                reader.execute("BEGIN")
+                version = reader.execute("PRAGMA data_version").fetchone()[0]
+                if version != self._search_version:
+                    scenes = {r["id"]:self._scene_record(r) for r in reader.execute("SELECT * FROM scenes ORDER BY acquisition_date, id")}
+                    tiles = {r["id"]:self._tile_record(r) for r in reader.execute("SELECT * FROM tiles ORDER BY created_at")}
+                    self._search_snapshot = scenes, tiles
+                    self._search_version = version
+            return self._search_snapshot
+
+    def catalog_page(self, q, category, dataset, sort, limit, offset):
+        category_sql = "coalesce(json_extract(metadata_json,'$.category'),'Unclassified')"
+        dataset_sql = "coalesce(json_extract(metadata_json,'$.dataset'),'My imports')"
+        clauses, args = [], []
+        for expression, value in ((category_sql, category), (dataset_sql, dataset)):
+            if value:
+                clauses.append(expression + " = ?")
+                args.append(value)
+        if q:
+            clauses.append("instr(lower(source_id || ' ' || coalesce(json_extract(metadata_json,'$.description'),'')),lower(?)) > 0")
+            args.append(q)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        order = {"name":"source_id", "newest":"coalesce(nullif(acquisition_date,''),created_at) DESC",
+                 "oldest":"coalesce(nullif(acquisition_date,''),created_at)"}[sort]
+        with self.lock, self._connect() as conn:
+            conn.execute("BEGIN")
+            facets = conn.execute(f"SELECT {category_sql}, {dataset_sql}, count(*) FROM scenes GROUP BY 1,2")
+            categories, datasets = {}, {}
+            for name, source, count in facets:
+                categories[name] = categories.get(name,0) + count
+                datasets[source] = datasets.get(source,0) + count
+            library_total = sum(categories.values())
+            total = conn.execute("SELECT count(*) FROM scenes"+where,args).fetchone()[0] if clauses else library_total
+            rows = conn.execute("SELECT * FROM scenes"+where+" ORDER BY "+order+", id LIMIT ? OFFSET ?",[*args,limit,offset]).fetchall()
+        return {"items":[self._scene_record(row) for row in rows], "total":total, "library_total":library_total,
+                "categories":categories,"datasets":datasets,"offset":offset,"limit":limit}
 
     def list_scenes(self, start_date: str | None = None, end_date: str | None = None) -> list[dict[str, Any]]:
         query = "SELECT * FROM scenes WHERE 1=1"
@@ -382,6 +462,8 @@ class MetadataStore:
 
     def add_change_event(self, record: dict[str, Any]) -> dict[str, Any]:
         existing = self.find_change_event(record["before_tile_id"], record["after_tile_id"])
+        if existing:
+            return existing
         event_id = existing["id"] if existing else record.get("id") or str(uuid4())
         timestamp = _now()
         values = (
@@ -456,6 +538,18 @@ class MetadataStore:
         values = [1.0 if label == "confirm" else -1.0 if label == "reject" else 0.2 for label in labels]
         return 0.05 * sum(values) / len(values)
 
+    def feedback_biases(self) -> dict[str, float]:
+        """Load all review adjustments once for a retrieval request."""
+        with self.lock, self._connect() as connection:
+            rows = connection.execute("""SELECT before_tile_id, after_tile_id, analyst_label
+                FROM analyst_decisions JOIN change_events ON analyst_decisions.event_id=change_events.id""").fetchall()
+        scores: dict[str, list[float]] = {}
+        for before, after, label in rows:
+            value = 1.0 if label == "confirm" else -1.0 if label == "reject" else 0.2
+            for tile_id in {before, after}:
+                scores.setdefault(tile_id, []).append(value)
+        return {tile_id: 0.05 * sum(values) / len(values) for tile_id, values in scores.items()}
+
     def statistics(self) -> dict[str, Any]:
         with self.lock, self._connect() as connection:
             scene_count = connection.execute("SELECT COUNT(*) FROM scenes").fetchone()[0]
@@ -485,4 +579,7 @@ class MetadataStore:
     def _change_record(row: sqlite3.Row) -> dict[str, Any]:
         record = dict(row)
         record["provenance"] = _load(record.pop("provenance_json"), {})
+        record["changed_area_pct"] = next((step.get("details", {}).get("changed_area_pct", 0)
+            for step in record["provenance"].get("processing_steps", [])
+            if step.get("name") == "change_detection"), 0)
         return record

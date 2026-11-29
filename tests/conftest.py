@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 import numpy as np
 import pytest
@@ -47,4 +48,9 @@ def write_scene(path: Path, changed: bool = False) -> Path:
     if changed:
         image[20:48, 20:48] = np.array([250, 250, 250], dtype=np.uint8)
     Image.fromarray(image).save(path)
+    path.with_suffix(".geo.json").write_text(json.dumps({
+        "crs": "EPSG:4326", "bounds": [10.0, 45.0, 10.0064, 45.0064],
+        "transform": [0.0001, 0, 10, 0, -0.0001, 45.0064],
+        "metadata": {"description": "Open ground terrain. " + path.stem.replace("_", " ")},
+    }), encoding="utf-8")
     return path

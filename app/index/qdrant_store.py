@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,14 @@ class QdrantStore:
         self.lock = threading.RLock()
         self.mirror_path = self.path / "local_vector_mirror.json"
         self.mirror = self._load_mirror()
+        # Keep legacy snapshots readable. New writes persist only changed points.
+        self.delta_path = self.path / "updates.sqlite"
+        with sqlite3.connect(self.delta_path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS points (collection TEXT, id TEXT, record TEXT, PRIMARY KEY(collection,id))")
+            for collection, point_id, record in db.execute("SELECT collection,id,record FROM points"):
+                self.mirror.setdefault(collection, {})[point_id] = json.loads(record)
+        self._pending = {}
+        self._batch_depth = 0
         self.client: Any | None = None
         self.backend = "local-persistent-vector-store"
         self._open_qdrant()
@@ -35,14 +45,29 @@ class QdrantStore:
         if self.mirror_path.exists():
             try:
                 return json.loads(self.mirror_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError) as error:
+                raise RuntimeError(f"Unable to read vector index {self.mirror_path}; restore or rebuild it before writing") from error
         return {self.semantic_collection: {}, self.visual_collection: {}}
 
     def _persist_mirror(self) -> None:
-        temporary = self.mirror_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.mirror, separators=(",", ":")), encoding="utf-8")
-        temporary.replace(self.mirror_path)
+        if self._batch_depth:
+            return
+        with sqlite3.connect(self.delta_path) as db:
+            db.executemany("INSERT OR REPLACE INTO points VALUES (?,?,?)",
+                           ((c, i, json.dumps(r)) for (c, i), r in self._pending.items()))
+        self._pending.clear()
+
+    @contextmanager
+    def batch(self):
+        """Commit a staging batch once, instead of rewriting all vectors per tile."""
+        with self.lock:
+            self._batch_depth += 1
+            try:
+                yield self
+            finally:
+                self._batch_depth -= 1
+                if not self._batch_depth:
+                    self._persist_mirror()
 
     def _open_qdrant(self) -> None:
         try:
@@ -57,7 +82,12 @@ class QdrantStore:
                         vectors_config=models.VectorParams(size=self.dimension, distance=models.Distance.COSINE),
                         hnsw_config=models.HnswConfigDiff(m=16, ef_construct=100),
                     )
-            self.backend = "qdrant-local-hnsw"
+                records = self.mirror[collection]
+                if self.client.count(collection).count != len(records):
+                    entries = list(records.items())
+                    for start in range(0, len(entries), 128):
+                        self.client.upsert(collection, [models.PointStruct(id=i, **r) for i, r in entries[start:start+128]])
+            self.backend = "qdrant-local"
         except Exception:
             self.client = None
 
@@ -85,6 +115,7 @@ class QdrantStore:
             collection_records = self.mirror.setdefault(collection, {})
             for point_id, vector_values, payload in records:
                 collection_records[point_id] = {"vector": vector_values.tolist(), "payload": payload}
+                self._pending[collection, point_id] = collection_records[point_id]
             self._persist_mirror()
             if self.client is not None:
                 try:
@@ -162,6 +193,8 @@ class QdrantStore:
         if sensor and payload.get("sensor") != sensor:
             return False
         date = str(payload.get("acquisition_date", ""))
+        if (filters.get("date_start") or filters.get("date_end")) and not date:
+            return False
         if filters.get("date_start") and date < str(filters["date_start"]):
             return False
         if filters.get("date_end") and date > str(filters["date_end"]):

@@ -1,280 +1,283 @@
 # GeoSearch AI
 
-**Earth Observation Semantic Search & Temporal Change Detection**
+**A local-first workspace for exploring, searching, importing, and analyzing Earth-observation imagery.**
 
----
+GeoSearch brings an imagery catalog, visual and metadata retrieval, map context, image comparison, and review tools into one application. A React and TypeScript frontend is served by a FastAPI backend. Scene metadata and review history are stored in SQLite; local vector indexes support the available visual-search workflows.
 
-## Technology Stack
-
-### Languages
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![SQL](https://img.shields.io/badge/SQL-4479A1?style=flat-square&logo=postgresql&logoColor=white)
-
-### Frontend
 ![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
-![React Leaflet](https://img.shields.io/badge/React_Leaflet-199900?style=flat-square&logo=leaflet&logoColor=white)
-![Zustand](https://img.shields.io/badge/Zustand-443E38?style=flat-square)
-![Leaflet Draw](https://img.shields.io/badge/Leaflet_Draw-199900?style=flat-square&logo=leaflet&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white)
-![Deck.gl](https://img.shields.io/badge/Deck.gl-000000?style=flat-square)
-![TanStack Query](https://img.shields.io/badge/TanStack_Query-FF4154?style=flat-square&logo=reactquery&logoColor=white)
-
-### Backend + AI
-![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat-square&logo=fastapi)
-![Uvicorn](https://img.shields.io/badge/Uvicorn-4B32C3?style=flat-square)
-![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white)
-![RemoteCLIP](https://img.shields.io/badge/RemoteCLIP-00B4D8?style=flat-square)
-![Prithvi-EO-2.0](https://img.shields.io/badge/Prithvi--EO--2.0-2D6A4F?style=flat-square)
-![SkySense++](https://img.shields.io/badge/SkySense++-7B2FBE?style=flat-square)
-![ChangeFormer](https://img.shields.io/badge/ChangeFormer-1D3557?style=flat-square)
-
-### Search + Geo
-![FAISS](https://img.shields.io/badge/FAISS-0467DF?style=flat-square)
-![HDBSCAN](https://img.shields.io/badge/HDBSCAN-E040FB?style=flat-square)
-![UMAP](https://img.shields.io/badge/UMAP-FF6D00?style=flat-square)
-![Rasterio](https://img.shields.io/badge/Rasterio-3D9970?style=flat-square)
-![GDAL/OGR](https://img.shields.io/badge/GDAL%2FOGR-5AAA46?style=flat-square)
-![GeoPandas](https://img.shields.io/badge/GeoPandas-139C5A?style=flat-square)
-![Shapely](https://img.shields.io/badge/Shapely-2E8B57?style=flat-square)
-![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)
-
-### Data + Storage
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white)
-![Sentinel-1](https://img.shields.io/badge/Sentinel--1-1565C0?style=flat-square)
-![Sentinel-2](https://img.shields.io/badge/Sentinel--2-1976D2?style=flat-square)
-![HLS](https://img.shields.io/badge/HLS-0288D1?style=flat-square)
-![GeoTIFF/COG](https://img.shields.io/badge/GeoTIFF%2FCOG-5C6BC0?style=flat-square)
 
----
+> **Scope note:** GeoSearch is an evolving research and desktop application, not a validated operational remote-sensing service. Results are exploratory and should be checked against source imagery and appropriate domain expertise. Capabilities that require optional models or external services are identified below.
 
-## 1. Abstract
+## At a glance
 
-**GeoSearch AI** is a multimodal search and analysis engine designed for intelligence analysts, researchers, and geospatial professionals. It transcends traditional metadata-based querying by enabling **Natural Language Semantic Search** and **Image-to-Image similarity mapping** across large-scale remote sensing archives.
+- **Local workspace:** Run the web app on your computer, keep the catalog and indexes on local disk, and choose whether to enable optional online services.
+- **Image catalog:** Import individual images, ZIP archives, or a server-local folder; inspect records, filters, previews, source files, and import progress.
+- **Search and discovery:** Browse metadata, search descriptions and labels, find visually similar scenes, and explore image collections. Model-backed image chat requires optional local model setup.
+- **Analysis:** Compare compatible dated scenes, inspect paired-image differences, and estimate visible class or area coverage with optional staged models.
+- **Maps and integrations:** Open satellite or street-map context; optionally connect Google Drive, speech services, and an MCP client.
+- **Traceability:** Preserve scene metadata, source details, import status, and analyst review history. Export supported results as JSON or CSV.
 
-Built with a strict **Offline-First** architecture, the system guarantees that sensitive telemetry and imagery never leave the local environment, executing foundation models (RemoteCLIP, Prithvi-EO-2.0, SkySense++, ChangeFormer) entirely on edge or isolated hardware.
+## Project illustrations
 
----
+The following images are retained from an earlier project overview. They are **illustrative design and architecture concepts**, not screenshots of the current application; some components shown (including named foundation models and end-to-end operational workflows) are not implemented or validated as depicted. The implementation and limitations documented in this README take precedence.
 
-## 2. Core Capabilities
+### Product concept
 
-* **Multimodal Semantic Search:** Query satellite imagery using natural language (e.g., *"Show me industrial facilities near water bodies"*).
-* **Automated Change Detection:** Perform temporal analysis between historical and current scenes using ChangeFormer to identify infrastructural or environmental deviations.
-* **Offline-First Execution:** Fully operational in air-gapped environments. All models are staged and executed locally.
-* **Multi-Signal Ranking Algorithm:** A sophisticated scoring engine that blends Cosine Similarity from FAISS vector search with lexical keyword boosts and quality metric penalties (e.g., cloud cover) for high-precision retrieval.
-* **Geospatial Clustering:** HDBSCAN + UMAP for spatial pattern discovery across large archives.
-* **Automated Metadata Extraction:** Ingestion pipelines automatically generate captions and semantic tags for unlabeled imagery.
+![GeoSearch product concept: imagery search, map context, and temporal comparison](data/imagery/Webiste%20page%201.png)
 
----
+### Earlier architecture concept
 
-## 3. Application Interface
+![Earlier GeoSearch AI architecture concept](data/imagery/ai%20pipeline%20latest%20and%20final.jpg)
 
-### Website Overview
-![Website Overview](data/imagery/Webiste%20page%201.png)
+## Current capabilities
 
-### AI Processing Pipeline
-![AI Pipeline](data/imagery/ai%20pipeline%20latest%20and%20final.jpg)
+### Imagery library and ingestion
 
----
+- Browse a paginated scene catalog with category and dataset facets, text filtering, sorting, and scene details.
+- Import images, ZIP archives, or folders accessible to the server. Review job progress and failures, retry interrupted work, and avoid duplicate records.
+- Keep original source files available for download. GeoTIFF imports preserve their coordinate reference and extent; plain images are not assigned invented locations or dates.
+- Attach verified metadata to PNG or JPEG files using a companion `image.geo.json` file or a ZIP containing both files.
 
-## 4. Architecture & Processing Pipelines
+### Search and assistant
 
-GeoSearch AI is built around four intelligence modules that operate on Earth Observation inputs (Sentinel-2/HLS optical, Sentinel-1 SAR GRD, and multi-date temporal archives) and deliver structured analyst outputs.
+- Search the catalog using stored names, descriptions, labels, and metadata.
+- Find similar imagery and related scenes using the available indexed image representations.
+- Optional image chat uses staged local CLIP and Ollama models for visual retrieval, query interpretation, and image questions. Answers and model interpretations can be wrong; inspect the referenced image and matching region.
+- Visual collection discovery and clustering are exploratory. A ranking score is not a calibrated probability or a measure of scientific confidence.
 
----
+### Maps and place context
 
-### 4.1 Module 1 — Semantic Intelligence *(Optical + Text)*
+- Use the satellite map to find places or coordinates and inspect available public map imagery.
+- Use the street map to explore mapped roads and places; supported zoom levels can also show mapped building, vegetation, and water coverage.
+- Map tiles, place lookup, and street-map services use external providers and require internet access. Coverage, update timing, cloud conditions, and provider availability vary. A map layer is context, not a substitute for source-scene metadata.
 
-Natural language queries and optical tiles are independently encoded by **RemoteCLIP ViT-L/14** into a shared 512-D embedding space. A **FAISS Semantic Index** performs hybrid retrieval combining Cosine Similarity, spectral relevance, and metadata filters to return ranked image candidates.
+### Image comparison and area measurements
 
-```mermaid
-flowchart LR
-    NLQ["Natural Language Query\n(e.g. 'new structures near river')"]
-    OPT["Optical Tiles\n(Sentinel-2 / HLS / GeoTIFF-COG)"]
-    PRE["Preprocessing\nRGB / False Color"]
-    TXT_ENC["RemoteCLIP\nText Encoder"]
-    VIS_ENC["RemoteCLIP\nViT-L/14\nVisual Encoder"]
-    TVEC["512-D Text Embedding"]
-    VVEC["512-D Visual Embedding"]
-    FAISS[("FAISS\nSemantic Index")]
-    HYBRID["Hybrid Retrieval\nCosine Similarity +\nSpectral Relevance +\nMetadata"]
-    OUT["Ranked Candidates"]
+- Compare two images with matching views using a configurable RGB difference threshold and visible-green estimate.
+- For compatible, dated library scenes, temporal analysis checks coverage, sensor, coordinate system, transform, shape, and date order before comparing. Unlocated or undated imagery is not treated as a valid temporal pair.
+- Optional area-coverage models classify visible pixels for overhead imagery or ground photographs. Results are pixel-area estimates, not surveyed measurements; model coverage and confidence vary by class and image.
+- Review decisions and provenance are retained for supported analyses. Exports provide records for further inspection rather than certified findings.
 
-    NLQ --> TXT_ENC --> TVEC --> FAISS
-    OPT --> PRE --> VIS_ENC --> VVEC --> FAISS
-    FAISS --> HYBRID --> OUT
-```
+### Voice, Google Drive, and MCP (optional)
 
----
+- Voice interaction can use local speech models and the staged Hindi voice. A configured Sarvam API can provide online transcription, translation, and speech synthesis. Recordings are limited to 29 seconds.
+- Google sign-in, Drive import, and export require a Google Cloud project and user configuration. These integrations are not enabled by default.
+- An MCP adapter exposes selected local workspace tools to a configured MCP client. The app/API must be running for those tools to connect.
 
-### 4.2 Module 2 — Temporal Intelligence *(Multi-Temporal Analysis)*
+See [Image workspace and integrations](docs/IMAGE_WORKSPACE.md) for model setup, providers, imports, voice, Google configuration, area measurement details, and MCP instructions.
 
-Multi-temporal image sequences are co-registered via **ECC + Histogram Matching**, then encoded by **Prithvi-EO-2.0** (3D ViT Spatiotemporal Encoder) into temporal embedding sequences. Two parallel heads then operate:
-
-- **ChangeFormer** (Siamese Transformer) → pixel-level change mask
-- **Binary Search O(log N)** → earliest change detection with temporal onset
+## Architecture
 
 ```mermaid
 flowchart LR
-    SEQ["Multi-Temporal\nImage Sequence"]
-    HIST["Histogram\nMatching"]
-    ECC["ECC\nCo-Registration"]
-    PRITHVI["Prithvi-EO-2.0\n3D ViT /\nSpatiotemporal Encoder"]
-    TEMB["Temporal Embedding\nSequence"]
-    CF["ChangeFormer\nSiamese Transformer"]
-    BS["Binary Search\nO(log N)"]
-    MASK["Pixel-Level\nChange Mask"]
-    EC["Earliest\nChange"]
-
-    SEQ --> HIST --> ECC --> PRITHVI --> TEMB
-    TEMB --> CF --> MASK
-    TEMB --> BS --> EC
+    SRC[Imagery and verified metadata] --> ING[Import, validation, deduplication]
+    ING --> CAT[(SQLite catalog and review history)]
+    ING --> IMG[Managed previews and source references]
+    ING --> VEC[(Local vector index)]
+    USER[Search, map, or image query] --> API[FastAPI]
+    CAT --> API
+    VEC --> API
+    IMG --> API
+    API --> UI[React and TypeScript workspace]
+    CAT --> TEMP[Compatible dated-scene analysis]
+    TEMP --> REVIEW[Review and supported exports]
 ```
 
----
+The React application is served by FastAPI in production. Vite is used to develop and rebuild the frontend. SQLite stores catalog metadata and audit/review information; the local vector store supports indexed retrieval. Optional inference models run locally when staged. Runtime model downloads are disabled by the server entry point.
 
-### 4.3 Module 3 — Multi-Sensor Fusion *(SAR + Optical)*
+| Layer | Technologies |
+| --- | --- |
+| Web interface | React, TypeScript, Vite |
+| API and application | Python, FastAPI, Uvicorn |
+| Geospatial processing | Rasterio, pyproj, Shapely |
+| Catalog and retrieval | SQLite, local Qdrant, optional ONNX Runtime and Ollama |
 
-Sentinel-1 SAR data undergoes radiometric calibration and Lee Speckle filtering. It is then fused with co-registered Sentinel-2 optical data via **SkySense++** (SAR-Optical Cross-Attention), producing a fused 512-D embedding stored in a dedicated **SAR-Optical FAISS Index**.
+For a concise design overview and known scaling constraints, see [Architecture note](docs/ARCHITECTURE_NOTE.md). For dataset selection, retrieval methodology, and evaluation caveats, see [Methodology](docs/METHODOLOGY.md).
 
-```mermaid
-flowchart LR
-    SAR["Sentinel-1 SAR\n(GRD)"]
-    OPT2["Sentinel-2\nOptical"]
-    RCAL["Radiometric\nCalibration"]
-    LEE["Lee Speckle\nFilter"]
-    COREG["Co-Registration"]
-    SKYSENSE["SkySense++\nSAR-Optical\nCross-Attention"]
-    FUSED["Fused 512-D\nEmbedding"]
-    SARFAISS[("SAR-Optical\nFAISS Index")]
+## Quick start on Windows
 
-    SAR --> RCAL --> LEE --> SKYSENSE
-    OPT2 --> COREG --> SKYSENSE
-    SKYSENSE --> FUSED --> SARFAISS
-```
+### Requirements
 
----
+- Windows 10 or later
+- Python 3.11 or newer
+- Node.js 20 or newer with npm
+- Internet access for package installation and optional dataset/model downloads
 
-### 4.4 Module 4 — False-Alarm / Evidence Layer
+From the repository root, create the Python environment, install the baseline dependencies, and install frontend dependencies:
 
-Before a change is confirmed, a **Multi-Evidence Gate** validates it against multiple physical signals to suppress false alarms:
-
-| Evidence Signal | Purpose |
-|---|---|
-| Change Mask | Primary ChangeFormer output |
-| NDVI / NDWI / NDBI / EVI Deltas | Vegetation, water, built-up, vegetation index changes |
-| SCL Cloud Mask | Suppress cloud-induced artifacts |
-| Shadow / DSM | Terrain and shadow interference filtering |
-| Radiometric Normalization | Cross-date illumination correction |
-
-Only detections passing all gates are emitted as **Confidence-Gated Changes**.
-
-```mermaid
-flowchart TD
-    CMASK["Change Mask"]
-    NDVI["NDVI / NDWI /\nNDBI / EVI Deltas"]
-    SCL["SCL Cloud Mask"]
-    SHADOW["Shadow / DSM"]
-    RADNORM["Radiometric\nNormalization"]
-    GATE["Multi-Evidence Gate\nAI Evidence + Physical Evidence"]
-    OUT2["Confidence-Gated Change ✅"]
-
-    CMASK --> GATE
-    NDVI --> GATE
-    SCL --> GATE
-    SHADOW --> GATE
-    RADNORM --> GATE
-    GATE --> OUT2
-```
-
----
-
-### 4.5 Intelligence Core & Active Learning
-
-All three FAISS indexes (Visual, Temporal, SAR-Optical) are managed by the **GeoSearch AI Intelligence Core**. Analyst feedback (Confirm / Reject / Re-label) flows into an **Active Learning** loop that adjusts FAISS confidence modifiers — with no foundation-model retraining required.
-
-```mermaid
-flowchart LR
-    CORE["GeoSearch AI\nIntelligence Core"]
-    SEM["SEMANTIC\nRemoteCLIP"]
-    TEMP["TEMPORAL\nPrithvi-EO-2.0"]
-    SENS["SENSOR FUSION\nSkySense++"]
-    VI[("Visual\nIndex")]
-    TI[("Temporal\nIndex")]
-    SI[("SAR-Optical\nIndex")]
-    ANALYST["Analyst Review\nConfirm / Reject / Re-label"]
-    AL["Active Learning\nFAISS confidence modifiers"]
-    GEO["GeoJSON Export\nSource Scene + Model Hash +\nAudit Trail + Timestamp"]
-
-    CORE --> SEM & TEMP & SENS
-    SEM --> VI
-    TEMP --> TI
-    SENS --> SI
-    VI & TI & SI --> ANALYST
-    ANALYST --> AL --> CORE
-    ANALYST --> GEO
-```
-
----
-
-## 5. Local Setup & Installation
-
-### Prerequisites
-* **OS:** Windows, Linux, or macOS
-* **Python:** 3.11 – 3.13
-* **Node.js:** 18+
-* **Hardware:** 16 GB+ RAM (GPU recommended for model inference)
-
-### Backend Setup
-
-```bash
-git clone https://github.com/your-org/geosearch-ai.git
-cd geosearch-ai
-
+```powershell
 python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/Mac: source .venv/bin/activate
-
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-core.txt
+npm --prefix frontend ci
 ```
 
-### Frontend Setup
+To load a reproducible local browsing dataset, download and import a balanced EuroSAT RGB sample:
 
-```bash
-cd frontend
-npm install
-npm run dev
+```powershell
+.\.venv\Scripts\python.exe scripts/stage_eurosat.py --per-class 100
 ```
 
-### Stage Foundation Models
+This stages 100 images per each of ten published classes (1,000 images total) from the official 27,000-image EuroSAT RGB archive. The archive checksum is verified. EuroSAT RGB samples do not supply usable per-image acquisition dates or geographic transforms, so they are not located on a map or used as temporal pairs.
 
-```bash
-python scripts/stage_models.py
+Start the application:
+
+```powershell
+.\start.cmd
 ```
 
-*Downloads RemoteCLIP, Prithvi-EO-2.0, SkySense++, and ChangeFormer to `data/models/`*
+Open **http://127.0.0.1:7860**. The API documentation is at **http://127.0.0.1:7860/api/docs**, and the health endpoint is **http://127.0.0.1:7860/api/health**. Keep the terminal open while using the app; press Ctrl+C to stop the server. `start.cmd` builds the frontend before starting FastAPI.
 
-### Start the API Server
+If dependencies and frontend assets are already installed or built, the backend can be started directly:
 
-```bash
-python run_server.py
+```powershell
+.\.venv\Scripts\python.exe run_server.py
 ```
 
-* **Web UI:** `http://127.0.0.1:5173`
-* **REST API Docs:** `http://127.0.0.1:8000/docs`
+For frontend development, use a second terminal:
 
----
+```powershell
+npm --prefix frontend run dev
+```
 
-## 6. Production Deployment (Hugging Face Spaces)
+Vite runs the development frontend and proxies `/api` requests to the backend on port 7860. Set `HOST` or `PORT` in the server environment to change the backend bind address or port. The default bind address is `127.0.0.1`.
 
-GeoSearch AI can be deployed to Hugging Face Spaces using the **Docker SDK**.
+## Optional model setup
 
-1. **Hardware:** Minimum **T4 Small GPU** (A10G recommended)
-2. **Persistent Storage:** Attach a Persistent Volume for `sqlite` and FAISS indexes
-3. **Model Management:** Commit large models to a private HF Dataset repo via `git lfs`; configure Docker `CMD` to run `snapshot_download` on boot
-4. **Environment Variables:**
-   * `HF_HUB_OFFLINE=1`
-   * `TRANSFORMERS_OFFLINE=1`
-   * `SECRET_KEY=[secure_hmac_token]`
+The baseline app and catalog do not require neural model weights. Model-backed assistant, voice, and area-analysis features need their respective optional dependencies and staged files. Follow the relevant instructions in [Image workspace and integrations](docs/IMAGE_WORKSPACE.md).
 
-*Refer to `huggingface_deployment.md` for the full CI/CD guide.*
+For local image chat, install [Ollama](https://ollama.com/) and stage the pinned CLIP/voice assets:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/stage_assistant.py
+ollama pull qwen3:0.6b
+ollama pull qwen3-vl:2b-instruct
+.\.venv\Scripts\python.exe scripts/index_regions.py
+```
+
+For local area-coverage models and the documented paired sample, run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/stage_area.py
+```
+
+To queue the staged LEVIR-CD+ sample for import, start GeoSearch first, then run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/stage_area.py --index
+```
+
+Model setup can require substantial download space and time. Review upstream model and dataset terms before use. The application does not claim that optional model outputs are independently validated for arbitrary imagery.
+
+## Import metadata
+
+For PNG or JPEG imagery, include a `*.geo.json` file next to the image or package it with the image in a ZIP. Example:
+
+```json
+{
+  "crs": "EPSG:4326",
+  "bounds": [10.0, 45.0, 10.0064, 45.0064],
+  "transform": [0.0001, 0, 10.0, 0, -0.0001, 45.0064],
+  "metadata": {
+    "acquisition_date": "2024-01-15",
+    "description": "User-supplied description",
+    "sensor": "Sentinel-2 RGB",
+    "dataset": "My survey"
+  }
+}
+```
+
+Only provide coordinates, transforms, dates, sensor information, and labels that are supported by the source data. An image without valid geospatial metadata remains unlocated. For temporal comparison, source scenes must share compatible coverage and grid geometry; reproject and resample misaligned products to a common grid before import.
+
+Use **Local path** in the import interface for a folder or ZIP already accessible to the computer running GeoSearch. Keep that source path available during ingestion. Browser uploads can be large and require temporary disk space; the UI enforces a 32 GiB upload limit.
+
+## Configuration and integrations
+
+Copy `.env.example` to `.env` only when you need optional configuration. Keep `.env`, API keys, OAuth client secrets, and access tokens private; do not commit them.
+
+| Variable | Purpose |
+| --- | --- |
+| `HOST`, `PORT` | Backend bind address and port; defaults to `127.0.0.1:7860`. |
+| `GOOGLE_CLIENT_ID` | Google OAuth web client ID for optional sign-in. |
+| `GOOGLE_PROJECT_NUMBER` | Google Cloud project number used by Picker. |
+| `GOOGLE_PICKER_API_KEY` | Browser API key for the Google Picker integration; restrict it to the required APIs and local origins. |
+| `SARVAM_API_KEY` | Optional Sarvam speech service credential. |
+| `GEOSEARCH_QWEN_MODEL` | Ollama model used for assistant query interpretation. |
+| `GEOSEARCH_VISION_MODEL` | Ollama vision model used for image questions. |
+| `GEOSEARCH_QDRANT_URL` | Optional remote Qdrant URL; otherwise the local embedded store is used. A new vector server requires a backfill. |
+| `GEOSEARCH_PORT` | Optional port used by the MCP adapter when connecting to the local API; defaults to `7860`. |
+| `GEOSEARCH_TOKEN_SECRET` | Optional explicit signing secret for a managed installation; protect it like a credential. |
+
+Google Drive and Picker setup also requires enabling the corresponding Google APIs, configuring OAuth consent and allowed origins, and granting access to the files being imported or exported. Follow the step-by-step provider notes in [Image workspace and integrations](docs/IMAGE_WORKSPACE.md).
+
+## Data, privacy, and operational safety
+
+- The default application is intended for local use and binds to loopback (`127.0.0.1`). Do not expose it directly to the public internet.
+- Local accounts identify review authors; they are **not** a multi-tenant authorization boundary. Import and local-path endpoints are not designed as public services.
+- Model weights, downloaded imagery, local indexes, account data, and generated output belong under ignored runtime data directories and are not intended for version control.
+- Runtime model downloads are disabled. Optional integrations such as map/place lookup, Google Drive, or Sarvam may send requests to their providers when used.
+- Keep credentials out of source control. Restrict any Google API key to the required API and origins. Use an explicit secret and suitable access controls before deploying beyond a trusted local machine.
+- Stop the API before command-line staging or other operations that write to its local vector store. Use one writer for the embedded baseline.
+
+## Reproducibility and validation
+
+Run the test suite and build the frontend from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+npm --prefix frontend run build
+```
+
+To regenerate the documented evaluation report:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate_library.py
+```
+
+The report is written to [docs/library-evaluation.json](docs/library-evaluation.json). Its checks are intentionally limited: searching known class labels is not zero-shot semantic evaluation, and a small same-library image-retrieval check is not a held-out benchmark. No general real-world temporal-change accuracy is claimed.
+
+EuroSAT staging can be repeated safely for already imported records:
+
+```powershell
+# Download and checksum-verify the archive without importing it
+.\.venv\Scripts\python.exe scripts/stage_eurosat.py --download-only
+
+# Import the full archive instead of a balanced subset (more disk and time)
+.\.venv\Scripts\python.exe scripts/stage_eurosat.py --per-class 0
+```
+
+The app also contains tests for ingestion and recovery, metadata and search workflows, map helpers, paired-image analysis, review persistence, and exports. Model-dependent checks may require staging their documented model files.
+
+## Known limitations
+
+- The default text search is based on stored metadata; visual search and assistant workflows depend on staged models and compatible indexes.
+- Search ranking scores are not calibrated confidence values. Small local evaluation checks do not establish performance on unseen regions, sensors, seasons, or datasets.
+- RGB image differences are sensitive to lighting, alignment, season, compression, and framing. They do not prove construction or environmental change.
+- Class-coverage outputs are visible-pixel estimates. Perspective, resolution, segmentation quality, occlusion, and incomplete map data affect them.
+- Public map and geocoding coverage is not guaranteed. Satellite imagery may be delayed, cloudy, dark, or unavailable for a location and date.
+- The embedded vector store and local in-memory search paths are designed for a single local workspace, not high-concurrency or multi-tenant production deployment.
+
+## Repository layout
+
+```text
+app/          FastAPI routes, ingestion, search, analysis, maps, and integrations
+config/       Application configuration
+data/         Local datasets, indexes, imagery, models, and runtime state
+docs/         Architecture, methodology, evaluation, and feature setup
+frontend/     React, TypeScript, and Vite application
+scripts/      Dataset/model staging, indexing, and evaluation utilities
+tests/        Backend workflow and analysis tests
+```
+
+## Data and third-party references
+
+- [EuroSAT RGB dataset](https://zenodo.org/records/7711810) and [EuroSAT project](https://github.com/phelber/EuroSAT)
+- [LEVIR-CD+ dataset project](https://github.com/S2Looking/Dataset)
+- [NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/access-basics/), [Photon](https://github.com/komoot/photon), and [OpenFreeMap](https://openfreemap.org/)
+- [Ollama](https://ollama.com/), [Qwen3](https://github.com/QwenLM/Qwen3), and [Qwen3-VL](https://ollama.com/library/qwen3-vl)
+
+Respect the license and attribution terms of each dataset, model, map provider, and service. See the linked project documentation and source records for details.

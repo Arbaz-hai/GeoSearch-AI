@@ -4,12 +4,32 @@ import hashlib
 import hmac
 import os
 import time
+import secrets
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-_SECRET = os.environ.get("GEOSEARCH_TOKEN_SECRET", "geosearch-ai-local-secret-change-me")
+def _local_secret() -> str:
+    from app.settings import load_settings
+    settings = load_settings()
+    configured = os.environ.get("GEOSEARCH_TOKEN_SECRET")
+    if configured:
+        return configured
+    path = settings.index_dir / ".auth-key"
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            value = secrets.token_urlsafe(48)
+            stream.write(value)
+            return value
+    except FileExistsError:
+        value = path.read_text(encoding="utf-8").strip()
+        if not value:
+            raise RuntimeError("The local authentication key is empty")
+        return value
+
+
+_SECRET = _local_secret()
 _BEARER = HTTPBearer(auto_error=False)
 _TOKEN_TTL = 86400
 
@@ -52,7 +72,4 @@ def optional_token(
     """FastAPI dependency — returns user info or None (for optional auth)."""
     if credentials is None:
         return None
-    try:
-        return verify_token(credentials)
-    except HTTPException:
-        return None
+    return verify_token(credentials)
