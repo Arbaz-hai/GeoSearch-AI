@@ -1,5 +1,6 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
-export const PUBLIC_DEMO = import.meta.env.VITE_PUBLIC_DEMO === 'true';
+export const PRIVATE_WORKSPACE = import.meta.env.VITE_PRIVATE_WORKSPACE === 'true';
+export const PUBLIC_DEMO = import.meta.env.VITE_PUBLIC_DEMO === 'true' && !PRIVATE_WORKSPACE;
 
 export function apiUrl(path: string): string {
   return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;

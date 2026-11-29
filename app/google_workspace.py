@@ -31,15 +31,19 @@ def sign_in(credential):
         raise HTTPException(503, "Set GOOGLE_CLIENT_ID to enable Google sign-in.")
     try:
         claims = id_token.verify_oauth2_token(credential, Request(), audience)
+        email = str(claims.get("email") or "").strip()
         if (
             not claims.get("email_verified")
-            or not claims.get("email")
+            or not email
             or not claims.get("sub")
         ):
             raise ValueError("Unverified account")
     except (ValueError, GoogleAuthError):
         raise HTTPException(401, "Google could not verify this sign-in.") from None
-    uid, name = "google-" + claims["sub"], claims["email"]
+    owner_email = os.getenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", "").strip().casefold()
+    if owner_email and email.casefold() != owner_email:
+        raise HTTPException(403, "This private workspace is restricted to its owner.")
+    uid, name = "google-" + claims["sub"], email
     return {"token": create_token(uid, name), "username": name, "user_id": uid}
 
 

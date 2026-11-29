@@ -120,6 +120,16 @@ def integrations():
     }
 
 
+@router.get("/auth/config")
+def auth_config():
+    return {"google_client_id": os.getenv("GOOGLE_CLIENT_ID", "")}
+
+
+@router.get("/auth/session")
+def auth_session(user=Depends(verify_token)):
+    return {"user_id": user["user_id"], "username": user["username"]}
+
+
 @router.post("/assistant/chat")
 def chat(body: ChatRequest):
     from app import main

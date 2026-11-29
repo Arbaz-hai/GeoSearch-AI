@@ -6,9 +6,10 @@ import os
 import re
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Depends, Query, UploadFile, File
+from fastapi import FastAPI, HTTPException, Depends, Query, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, model_validator
 from datetime import date
 from pathlib import Path
@@ -173,8 +174,57 @@ def _public_demo_route_allowed(method: str, path: str) -> bool:
     }
 
 
+def _private_owner_email() -> str:
+    return os.getenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", "").strip().casefold()
+
+
+def _request_user(request: Request) -> dict[str, Any] | None:
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, token = authorization.partition(" ")
+    if not separator or scheme.casefold() != "bearer" or not token:
+        return None
+    try:
+        return verify_token(
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+        )
+    except HTTPException:
+        return None
+
+
+def _is_private_owner(user: dict[str, Any] | None, owner_email: str) -> bool:
+    return bool(
+        user
+        and user.get("user_id", "").startswith("google-")
+        and user.get("username", "").strip().casefold() == owner_email
+    )
+
+
 @app.middleware("http")
 async def enforce_public_demo_read_only(request, call_next):
+    if request.method != "OPTIONS":
+        owner_email = _private_owner_email()
+        if owner_email:
+            path = request.url.path
+            if (
+                request.method == "POST" and path == "/api/auth/google"
+                or request.method == "GET" and path == "/api/auth/config"
+                or request.method == "GET" and path == "/api/health"
+            ):
+                return await call_next(request)
+
+            user = _request_user(request)
+            if user is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Sign in with the authorized Google account."},
+                )
+            if not _is_private_owner(user, owner_email):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "This private workspace is restricted to its owner."},
+                )
+            return await call_next(request)
+
     if (
         PUBLIC_READ_ONLY
         and request.method != "OPTIONS"
@@ -241,7 +291,10 @@ def auth_login(request: LoginRequest) -> dict[str, Any]:
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+def health(request: Request) -> dict[str, Any]:
+    owner_email = _private_owner_email()
+    if owner_email and not _is_private_owner(_request_user(request), owner_email):
+        return {"status": "ok"}
     model_status = _model_status()
     return {
         "status": "ok",

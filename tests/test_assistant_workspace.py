@@ -89,6 +89,7 @@ def test_background_zip_preserves_original_and_can_repeat(client, tmp_path, serv
 def test_google_session_and_cross_origin(client, monkeypatch):
     from app import google_workspace as g
 
+    monkeypatch.delenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", raising=False)
     assert (
         client.post("/api/google/export", json={"access_token": "fake"}).status_code
         == 401
@@ -116,6 +117,38 @@ def test_google_session_and_cross_origin(client, monkeypatch):
         ).status_code
         == 403
     )
+
+
+def test_google_sign_in_is_limited_to_private_workspace_owner(client, monkeypatch):
+    from app import google_workspace as g
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com")
+    monkeypatch.setenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", "owner@example.com")
+    monkeypatch.setattr(
+        g.id_token,
+        "verify_oauth2_token",
+        lambda *_: {
+            "sub": "owner123",
+            "email": "Owner@example.com",
+            "email_verified": True,
+        },
+    )
+
+    response = client.post("/api/auth/google", json={"credential": "fixture"})
+    assert response.status_code == 200
+    assert response.json()["username"] == "Owner@example.com"
+
+    monkeypatch.setattr(
+        g.id_token,
+        "verify_oauth2_token",
+        lambda *_: {
+            "sub": "other123",
+            "email": "other@example.com",
+            "email_verified": True,
+        },
+    )
+    response = client.post("/api/auth/google", json={"credential": "fixture"})
+    assert response.status_code == 403
 
 
 def test_drive_sheet_import_and_export(tmp_path):

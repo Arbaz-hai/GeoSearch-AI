@@ -191,6 +191,10 @@ If the deployed UI reports a non-JSON API response, check that `VITE_API_BASE_UR
 
 In this deployment mode, visitors can browse the public sample, inspect scene details, download the sample originals, search supplied text labels, explore the satellite map, and view visual collections. Account registration, imports, image uploads, review writes, chat, and model-backed map questions are disabled; only the read-only API routes needed by the demo are allowed. The demo has no private user imagery. This mode is not a general-purpose public upload service or a multi-tenant deployment. Deployments created before setting the volume or Vercel environment variables will not have durable data or a working API connection.
 
+### Single-owner private workspace
+
+To enable imports, uploads, reviews, chat, and other workspace actions for one owner, keep the Railway service's `GEOSEARCH_PUBLIC_READ_ONLY=true` setting and configure `GEOSEARCH_PRIVATE_OWNER_EMAIL` to the owner's verified Google account email. Set Vercel Production variables `VITE_PRIVATE_WORKSPACE=true` and `VITE_PUBLIC_DEMO=false`. The private-workspace mode requires Google sign-in for every API route except the sign-in and public OAuth configuration endpoints; Google sign-in rejects accounts that do not match the configured owner email. The entire catalog and API become private, including the sample data. Do not deploy this mode without a persistent Railway volume and the owner's `GOOGLE_CLIENT_ID` configured. Local username/password registration is unavailable in this mode.
+
 ## Import metadata
 
 For PNG or JPEG imagery, include a `*.geo.json` file next to the image or package it with the image in a ZIP. Example:
@@ -221,6 +225,7 @@ Copy `.env.example` to `.env` only when you need optional configuration. Keep `.
 | --- | --- |
 | `HOST`, `PORT` | Backend bind address and port; defaults to `127.0.0.1:7860`. |
 | `GOOGLE_CLIENT_ID` | Google OAuth web client ID for optional sign-in. |
+| `GEOSEARCH_PRIVATE_OWNER_EMAIL` | Optional verified Google email that enables single-owner private workspace mode and API authorization. |
 | `GOOGLE_PROJECT_NUMBER` | Google Cloud project number used by Picker. |
 | `GOOGLE_PICKER_API_KEY` | Browser API key for the Google Picker integration; restrict it to the required APIs and local origins. |
 | `SARVAM_API_KEY` | Optional Sarvam speech service credential. |

@@ -48,6 +48,12 @@ function useConfig() {
     queryFn: () => apiFetch<Config>("/api/integrations"),
   });
 }
+function useAuthConfig() {
+  return useQuery({
+    queryKey: ["auth-config"],
+    queryFn: () => apiFetch<{ google_client_id: string }>("/api/auth/config"),
+  });
+}
 const gis = "https://accounts.google.com/gsi/client";
 
 export function AssistantStatus() {
@@ -83,7 +89,7 @@ export function AssistantStatus() {
 }
 
 export function GoogleSignIn({ signedIn }: { signedIn: () => void }) {
-  const { data } = useConfig();
+  const { data } = useAuthConfig();
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const callback = useRef(signedIn);

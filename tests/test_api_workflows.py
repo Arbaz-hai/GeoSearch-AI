@@ -57,6 +57,7 @@ def test_upload_catalog_search_preview_and_download(client, services):
 
 def test_public_demo_allows_browsing_and_search_but_blocks_writes(client, monkeypatch):
     import app.main as api
+    monkeypatch.delenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", raising=False)
     monkeypatch.setattr(api, "PUBLIC_READ_ONLY", True)
 
     assert client.get("/api/catalog").status_code == 200
@@ -67,6 +68,43 @@ def test_public_demo_allows_browsing_and_search_but_blocks_writes(client, monkey
     assert client.get("/api/review-queue").status_code == 403
     assert client.get("/api/docs").status_code == 403
     assert client.post("/ingest/scene", json={"source_path": "private-path"}).status_code == 403
+
+
+def test_private_workspace_restricts_api_to_owner_google_token(client, monkeypatch):
+    from app.auth import create_token
+    import app.main as api
+
+    monkeypatch.setattr(api, "PUBLIC_READ_ONLY", True)
+    monkeypatch.setenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", "owner@example.com")
+
+    assert client.get("/api/auth/config").status_code == 200
+    assert client.get("/api/catalog").status_code == 401
+    assert client.get("/api/integrations").status_code == 401
+    assert client.get("/api/health").json() == {"status": "ok"}
+    assert client.post(
+        "/api/auth/register",
+        json={"username": "anonymous", "password": "password123"},
+    ).status_code == 401
+
+    owner_token = create_token("google-owner-sub", "Owner@example.com")
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    assert client.get("/api/catalog", headers=owner_headers).status_code == 200
+    assert client.get("/api/health", headers=owner_headers).json()["metadata"]
+    assert client.get("/api/auth/session", headers=owner_headers).json() == {
+        "user_id": "google-owner-sub",
+        "username": "Owner@example.com",
+    }
+    assert client.post(
+        "/api/ingest/scene",
+        json={"source_path": "private-path"},
+        headers=owner_headers,
+    ).status_code == 404
+
+    other_token = create_token("google-other-sub", "other@example.com")
+    assert client.get(
+        "/api/catalog",
+        headers={"Authorization": f"Bearer {other_token}"},
+    ).status_code == 403
 
 
 def test_public_demo_allows_read_only_map_exploration(client, monkeypatch):
