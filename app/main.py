@@ -159,6 +159,9 @@ def _public_demo_route_allowed(method: str, path: str) -> bool:
                 "/api/health",
                 "/api/library",
                 "/api/catalog",
+                "/api/clusters",
+                "/api/map/layers",
+                "/api/map/places",
             }
             or path.startswith("/api/media/")
             or re.fullmatch(r"/api/scene/[^/]+(?:/download)?", path) is not None

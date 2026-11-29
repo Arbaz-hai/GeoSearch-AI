@@ -189,7 +189,7 @@ The repository includes a Vercel frontend configuration and a Dockerfile for a *
 
 If the deployed UI reports a non-JSON API response, check that `VITE_API_BASE_URL` is set to the Railway backend origin (not the Vercel frontend URL) in the Vercel project, then redeploy. Without it, API requests can receive the frontend HTML fallback instead of API JSON.
 
-In this deployment mode, visitors can browse the public sample, inspect scene details, download the sample originals, and search supplied text labels. Account registration, imports, uploads, review writes, model-backed features, and unapproved API routes are blocked. The demo has no private user imagery. This mode is not a general-purpose public upload service or a multi-tenant deployment. Deployments created before setting the volume or Vercel environment variables will not have durable data or a working API connection.
+In this deployment mode, visitors can browse the public sample, inspect scene details, download the sample originals, search supplied text labels, explore the satellite map, and view visual collections. Account registration, imports, image uploads, review writes, chat, and model-backed map questions are disabled; only the read-only API routes needed by the demo are allowed. The demo has no private user imagery. This mode is not a general-purpose public upload service or a multi-tenant deployment. Deployments created before setting the volume or Vercel environment variables will not have durable data or a working API connection.
 
 ## Import metadata
 

@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, Search, Satellite, Volume2 } from "lucide-react";
 import "leaflet/dist/leaflet.css";
-import { apiPost } from "../api/client";
+import { apiPost, PUBLIC_DEMO } from "../api/client";
 import {
   findPlaces,
   mapLayers,
@@ -159,8 +159,9 @@ export function SatelliteMap({ initial }: { initial: Place | null }) {
         <div>
           <h1>Satellite map</h1>
           <p>
-            Search a place, choose a map layer and ask about the area at the
-            crosshair.
+            {PUBLIC_DEMO
+              ? "Search for a place and explore dated satellite and street map layers."
+              : "Search a place, choose a map layer and ask about the area at the crosshair."}
           </p>
         </div>
       </div>
@@ -195,12 +196,12 @@ export function SatelliteMap({ initial }: { initial: Place | null }) {
         </div>
       )}
       <div className="map-tools">
-        <button
+        {!PUBLIC_DEMO && <button
           className="button map-ask-shortcut"
           onClick={() => document.getElementById("map-question")?.focus()}
         >
           Ask about this view ↓
-        </button>
+        </button>}
         <label className="field">
           Map layer
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
@@ -345,7 +346,7 @@ export function SatelliteMap({ initial }: { initial: Place | null }) {
           Some map tiles could not load. Try another day or layer.
         </p>
       )}
-      <section className="panel map-inspect" aria-label="Map questions">
+      {!PUBLIC_DEMO && <section className="panel map-inspect" aria-label="Map questions">
         <h2>
           <Satellite size={20} />
           {street ? "Ask about the street map" : "Ask about this view"}
@@ -457,7 +458,7 @@ export function SatelliteMap({ initial }: { initial: Place | null }) {
             </div>
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

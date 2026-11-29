@@ -61,12 +61,42 @@ def test_public_demo_allows_browsing_and_search_but_blocks_writes(client, monkey
 
     assert client.get("/api/catalog").status_code == 200
     assert client.post("/api/search/text/detailed", json={"query": "forest"}).status_code == 200
+    assert client.get("/api/clusters").status_code == 200
     assert client.post("/api/ingest/upload", files={"file": ("sample.png", b"image", "image/png")}).status_code == 403
     assert client.post("/api/auth/register", json={"username": "demo", "password": "password123"}).status_code == 403
     assert client.get("/api/review-queue").status_code == 403
-    assert client.get("/api/clusters").status_code == 403
     assert client.get("/api/docs").status_code == 403
     assert client.post("/ingest/scene", json={"source_path": "private-path"}).status_code == 403
+
+
+def test_public_demo_allows_read_only_map_exploration(client, monkeypatch):
+    import time
+    import app.main as api
+    import app.live_map as live_map
+
+    monkeypatch.setattr(api, "PUBLIC_READ_ONLY", True)
+    monkeypatch.setattr(live_map, "_cached", [{
+        "key": "daily",
+        "name": "Daily true color",
+        "latest": "2026-11-29",
+        "start": "2020-01-01",
+        "max_zoom": 8,
+        "template": "https://example.test/{time}/{z}/{y}/{x}.jpg",
+    }])
+    monkeypatch.setattr(live_map, "_checked", time.monotonic())
+
+    assert client.get("/api/map/layers").status_code == 200
+    places = client.get("/api/map/places?q=51.5%2C-0.1")
+    assert places.status_code == 200
+    assert places.json()[0]["name"] == "51.5,-0.1"
+    assert client.post("/api/map/inspect", json={
+        "question": "What can you see?",
+        "lat": 51.5,
+        "lon": -0.1,
+        "zoom": 5,
+        "layer": "daily",
+        "time": "2026-11-29",
+    }).status_code == 403
 
 
 def test_workspace_api_accepts_configured_frontend_origin(monkeypatch):
