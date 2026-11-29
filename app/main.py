@@ -145,14 +145,6 @@ app = FastAPI(
 ingest_lock = threading.RLock()
 PUBLIC_READ_ONLY = os.getenv("GEOSEARCH_PUBLIC_READ_ONLY", "").lower() == "true"
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=sorted(allowed_web_origins()),
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-)
-
-
 def _public_demo_route_allowed(method: str, path: str) -> bool:
     if method in {"GET", "HEAD"}:
         return (
@@ -235,6 +227,14 @@ async def enforce_public_demo_read_only(request, call_next):
             content={"detail": "This public demo is read-only."},
         )
     return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(allowed_web_origins()),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
 def _to_web_path(local_path: str | None) -> str | None:

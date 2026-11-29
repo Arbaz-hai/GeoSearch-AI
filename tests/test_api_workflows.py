@@ -78,7 +78,15 @@ def test_private_workspace_restricts_api_to_owner_google_token(client, monkeypat
     monkeypatch.setenv("GEOSEARCH_PRIVATE_OWNER_EMAIL", "owner@example.com")
 
     assert client.get("/api/auth/config").status_code == 200
-    assert client.get("/api/catalog").status_code == 401
+    anonymous_catalog = client.get(
+        "/api/catalog",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert anonymous_catalog.status_code == 401
+    assert (
+        anonymous_catalog.headers["access-control-allow-origin"]
+        == "http://localhost:5173"
+    )
     assert client.get("/api/integrations").status_code == 401
     assert client.get("/api/health").json() == {"status": "ok"}
     assert client.post(
