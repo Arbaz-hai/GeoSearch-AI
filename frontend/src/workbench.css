@@ -91,6 +91,17 @@
   height: 100%;
   object-fit: fill;
 }
+.image-preview-status {
+  align-items: center;
+  background: #e1e8e3;
+  color: #4e6157;
+  display: flex;
+  font-size: 0.75rem;
+  height: 100%;
+  justify-content: center;
+  min-height: 48px;
+  width: 100%;
+}
 .match-photo span {
   position: absolute;
   border: 2px solid #edf79a;

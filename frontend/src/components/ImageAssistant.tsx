@@ -16,6 +16,7 @@ import {
 } from "../api/map";
 import { useSpeaker, VoiceSettings } from "./Speaker";
 import { apiFetch, apiPost } from "../api/client";
+import { AuthorizedImage } from "./AuthorizedImage";
 import type { Scene } from "../Workspace";
 
 type Hit = Scene & { region?: string; box?: number[]; match_basis?: string };
@@ -332,7 +333,7 @@ export function ImageAssistant({
                     aria-label={"Inspect " + hit.source_id}
                   >
                     {hit.preview_path && (
-                      <img src={hit.preview_path} alt={hit.source_id} />
+                      <AuthorizedImage src={hit.preview_path} alt={hit.source_id} />
                     )}
                     {hit.box && hit.region !== "whole image" && (
                       <span

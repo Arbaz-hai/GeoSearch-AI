@@ -39,7 +39,12 @@ def test_upload_catalog_search_preview_and_download(client, services):
     scene = page["items"][0]
     assert scene["bounds"] == [] and scene["acquisition_date"] is None
     assert client.get(scene["preview_path"]).headers["content-type"] == "image/png"
-    assert client.get(f'/api/scene/{scene["scene_id"]}/download').content == content
+    download = client.get(
+        f'/api/scene/{scene["scene_id"]}/download',
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert download.content == content
+    assert download.headers["access-control-expose-headers"] == "Content-Disposition"
     results = client.post("/api/search/text/detailed", json={"query": "forest"}).json()
     assert results["method"] == "metadata"
     assert results["results"][0]["scene_id"] == scene["scene_id"]

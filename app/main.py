@@ -234,6 +234,7 @@ app.add_middleware(
     allow_origins=sorted(allowed_web_origins()),
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=["Content-Disposition"],
 )
 
 

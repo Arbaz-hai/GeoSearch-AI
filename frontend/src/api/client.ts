@@ -36,6 +36,60 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
   return await response.json() as T;
 }
 
+export async function apiFetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  if (import.meta.env.PROD && !API_BASE) {
+    throw new Error('VITE_API_BASE_URL is not configured. Set it in Vercel to the deployed GeoSearch API origin, then redeploy.');
+  }
+
+  const token = localStorage.getItem('geosearch-token');
+  const response = await fetch(apiUrl(path), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal,
+  });
+  if (!response.ok) {
+    const data = await response.json() as { detail?: string };
+    throw new Error(typeof data?.detail === 'string'
+      ? data.detail
+      : `Image request failed (${response.status}). Please try again.`);
+  }
+  return response.blob();
+}
+
+export async function apiDownload(path: string, fallbackFilename: string): Promise<void> {
+  if (import.meta.env.PROD && !API_BASE) {
+    throw new Error('VITE_API_BASE_URL is not configured. Set it in Vercel to the deployed GeoSearch API origin, then redeploy.');
+  }
+
+  const token = localStorage.getItem('geosearch-token');
+  const response = await fetch(apiUrl(path), {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!response.ok) {
+    const data = await response.json() as { detail?: string };
+    throw new Error(typeof data?.detail === 'string'
+      ? data.detail
+      : `Download failed (${response.status}). Please try again.`);
+  }
+
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const utf8Filename = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plainFilename = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = utf8Filename
+    ? decodeURIComponent(utf8Filename)
+    : plainFilename || fallbackFilename;
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return apiFetch<T>(path, {
     method: 'POST',

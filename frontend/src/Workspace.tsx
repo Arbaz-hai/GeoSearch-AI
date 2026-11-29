@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type FormEvent, type MouseEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Aperture, Library, Search, Layers2, Settings2, Plus, SlidersHorizontal, LayoutGrid,
   List, ChevronLeft, ChevronRight, X, Upload, Image as ImageIcon, Download, Check,
   Loader2, AlertCircle, FolderOpen, ExternalLink, ArrowUpRight, MapPin, Network,
   LogIn, LogOut, RefreshCw, CheckCircle2, CalendarDays, FileImage, Menu } from 'lucide-react';
-import { apiFetch, apiPost, apiUrl, PRIVATE_WORKSPACE, PUBLIC_DEMO } from './api/client';
+import { apiDownload, apiFetch, apiPost, apiUrl, PRIVATE_WORKSPACE, PUBLIC_DEMO } from './api/client';
 
 import { ImageAssistant } from './components/ImageAssistant';
+import { AuthorizedImage } from './components/AuthorizedImage';
 import { SatelliteMap, type Place } from './components/SatelliteMap';
 import { OrbitGuide, type GuidePage } from './components/OrbitGuide';
 import { Globe2 } from 'lucide-react';
@@ -43,6 +44,27 @@ function Empty({icon = <Search size={30}/>, title, children}: {icon?: ReactNode;
 function Busy({text = 'Loading imagery…'}: {text?: string}) {
   return <div className="loading" role="status"><Loader2 className="spin" size={21}/>{text}</div>;
 }
+function ApiDownloadLink({path, fallbackFilename, className, children}: {
+  path: string; fallbackFilename: string; className: string; children: ReactNode;
+}) {
+  const [error, setError] = useState('');
+  async function download(event: MouseEvent<HTMLAnchorElement>) {
+    if (!PRIVATE_WORKSPACE) return;
+    event.preventDefault();
+    try {
+      await apiDownload(path, fallbackFilename);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  return <>
+    <a className={className} href={PRIVATE_WORKSPACE ? '#' : apiUrl(path)} download={!PRIVATE_WORKSPACE ? '' : undefined} onClick={download}>
+      {children}
+    </a>
+    {error && <span className="helper" role="alert">{error}</span>}
+  </>;
+}
 function Modal({title, children, onClose, wide = false}: {title: string; children: ReactNode; onClose: () => void; wide?: boolean}) {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose); closeRef.current = onClose;
@@ -73,7 +95,7 @@ function Modal({title, children, onClose, wide = false}: {title: string; childre
 }
 function SceneCard({scene, onSelect, list}: {scene: Scene; onSelect: (scene: Scene) => void; list?: boolean}) {
   return <button className={`scene-card ${list ? 'list-card' : ''}`} onClick={() => onSelect(scene)}>
-    <div className="scene-image">{scene.preview_path ? <img src={apiUrl(scene.preview_path)} loading="lazy" alt={`${sceneLabel(scene)} satellite image`}/> : <ImageIcon size={32}/>}
+    <div className="scene-image">{scene.preview_path ? <AuthorizedImage src={scene.preview_path} loading="lazy" alt={`${sceneLabel(scene)} satellite image`}/> : <ImageIcon size={32}/>}
       <span className="image-label">{scene.dataset || scene.sensor}</span>
     </div>
     <div className="scene-caption"><div className="scene-title"><h3>{sceneLabel(scene)}</h3><span className="scene-open"><Plus size={16}/></span></div>
@@ -93,7 +115,7 @@ function SceneDialog({scene, onClose, onSimilar, onAsk}: {onAsk: (s: Scene) => v
   const metadata = detail.data?.metadata || {};
   const url = metadata.source_url || scene.source_url;
   return <Modal title={sceneLabel(scene)} onClose={onClose} wide>
-    <div className="scene-detail"><div className="detail-image">{scene.preview_path && <img src={apiUrl(scene.preview_path)} alt={scene.source_id}/>}<span>Original image preview</span></div>
+    <div className="scene-detail"><div className="detail-image">{scene.preview_path && <AuthorizedImage src={scene.preview_path} alt={scene.source_id}/>}<span>Original image preview</span></div>
       <div className="detail-info"><span className="eyebrow">{scene.dataset || metadata.dataset || 'LOCAL IMAGERY'}</span><h3>{scene.source_id}</h3><p>{metadata.description || scene.description}</p>
         <dl><dt>Sensor</dt><dd>{scene.sensor}</dd><dt>Resolution</dt><dd>{scene.resolution || metadata.resolution || 'Not supplied'}</dd><dt>Acquired</dt><dd>{dateLabel(scene.acquisition_date)}</dd><dt>Coordinates</dt><dd>{scene.bounds.length === 4 ? scene.bounds.map(n => n.toFixed(4)).join(', ') : 'Not supplied'}</dd><dt>Label source</dt><dd>{metadata.label_source || scene.label_source || 'Imported metadata'}</dd></dl>
         {url && /^https?:\/\//.test(url) && <a className="text-link" href={url} target="_blank" rel="noreferrer">Dataset source <ExternalLink size={15}/></a>}
@@ -104,7 +126,9 @@ function SceneDialog({scene, onClose, onSimilar, onAsk}: {onAsk: (s: Scene) => v
           <button className="button full" onClick={() => onAsk({...scene, coverage_view: coverageView})}><MessageSquare size={17}/>Ask about this image</button>
           <DriveActions sceneId={scene.scene_id}/>
         </>}
-        <a className="button full" href={apiUrl(`/api/scene/${scene.scene_id}/download`)} download><Download size={17}/>Download original</a>
+        <ApiDownloadLink className="button full" path={`/api/scene/${scene.scene_id}/download`} fallbackFilename={scene.source_id}>
+          <Download size={17}/>Download original
+        </ApiDownloadLink>
       </div>
     </div>
   </Modal>;
@@ -117,14 +141,14 @@ function Changes({health}: {health?: Health}) {
   const analyze = useMutation({mutationFn: () => apiPost<any[]>('/api/change/analyze', {start_date: start, end_date: end}), onSuccess: () => client.invalidateQueries({queryKey: ['review']})});
   const decision = useMutation({mutationFn: ({id, label}: {id: string; label: string}) => apiPost(`/api/review/${id}/decision`, {analyst_label: label, analyst_id: localStorage.getItem('geosearch-user') || 'local analyst'}), onSuccess: () => client.invalidateQueries({queryKey: ['review']})});
   const eligible = health?.capabilities.temporal_scenes || 0;
-  return <><div className="page-heading"><div><span className="eyebrow">COMPARE & REVIEW</span><h1>Change analysis</h1><p>Compare the same location over time, then review the evidence.</p></div><a className="button" href="/api/export/change-events/download"><Download size={17}/>Export events</a></div>
+  return <><div className="page-heading"><div><span className="eyebrow">COMPARE & REVIEW</span><h1>Change analysis</h1><p>Compare the same location over time, then review the evidence.</p></div><ApiDownloadLink className="button" path="/api/export/change-events/download" fallbackFilename="geosearch-changes.json"><Download size={17}/>Export events</ApiDownloadLink></div>
     <PairComparison/>
     <form className="analysis-form panel" onSubmit={e => {e.preventDefault(); analyze.mutate();}}><label className="field">Start date<input type="date" value={start} onChange={e => setStart(e.target.value)} required/></label><label className="field">End date<input type="date" min={start} value={end} onChange={e => setEnd(e.target.value)} required/></label><button className="button primary" disabled={analyze.isPending || eligible < 2}>{analyze.isPending ? <Loader2 className="spin" size={17}/> : <Layers2 size={17}/>}Analyze changes</button></form>
     <p className="helper">{eligible} dated, georeferenced scenes available. Only matching coverage and sensor pairs are compared. Results use the local image-difference baseline and need human review.</p>
     <ErrorNotice error={analyze.error || decision.error || queue.error}/>
     {analyze.isSuccess && <div className="notice" role="status">{analyze.data.length ? `${analyze.data.length} candidate changes found.` : 'No changes found for compatible scene pairs in this date range.'}</div>}
     <div className="section-heading"><h2>Review queue <span className="count">{queue.data?.length || 0}</span></h2><span>Pending decisions</span></div>
-    {queue.isLoading ? <Busy/> : !queue.data?.length ? <Empty icon={<Layers2 size={30}/>} title="No changes waiting for review">{eligible < 2 ? 'Import dated GeoTIFFs with matching geographic coverage to get started. EuroSAT RGB contains independent images, so it is not used for temporal comparisons.' : 'Run an analysis over a date range with overlapping scenes. Detected changes will appear here.'}</Empty> : <div className="review-grid">{queue.data.map(event => <article className="review-card panel" key={event.id}><div className="review-images">{[['Before', event.before_preview], ['After', event.after_preview], ['Change mask', event.mask_preview]].map(([label, src]) => <figure key={label}>{src && <img src={src} alt={label}/>}<figcaption>{label}</figcaption></figure>)}</div><h3>{event.change_type.replaceAll('-', ' ')}</h3><p>{dateLabel(event.before_date)} – {dateLabel(event.after_date)}</p><p className="helper">{event.changed_area_pct}% candidate area · Score {event.confidence.toFixed(2)}</p><div className="review-actions"><button className="button" disabled={decision.isPending} onClick={() => decision.mutate({id: event.id, label: 'reject'})}><X size={16}/>Reject</button><button className="button primary" disabled={decision.isPending} onClick={() => decision.mutate({id: event.id, label: 'confirm'})}><Check size={16}/>Confirm</button></div></article>)}</div>}
+    {queue.isLoading ? <Busy/> : !queue.data?.length ? <Empty icon={<Layers2 size={30}/>} title="No changes waiting for review">{eligible < 2 ? 'Import dated GeoTIFFs with matching geographic coverage to get started. EuroSAT RGB contains independent images, so it is not used for temporal comparisons.' : 'Run an analysis over a date range with overlapping scenes. Detected changes will appear here.'}</Empty> : <div className="review-grid">{queue.data.map(event => <article className="review-card panel" key={event.id}><div className="review-images">{[['Before', event.before_preview], ['After', event.after_preview], ['Change mask', event.mask_preview]].map(([label, src]) => <figure key={label}>{src && <AuthorizedImage src={src} alt={label}/>}<figcaption>{label}</figcaption></figure>)}</div><h3>{event.change_type.replaceAll('-', ' ')}</h3><p>{dateLabel(event.before_date)} – {dateLabel(event.after_date)}</p><p className="helper">{event.changed_area_pct}% candidate area · Score {event.confidence.toFixed(2)}</p><div className="review-actions"><button className="button" disabled={decision.isPending} onClick={() => decision.mutate({id: event.id, label: 'reject'})}><X size={16}/>Reject</button><button className="button primary" disabled={decision.isPending} onClick={() => decision.mutate({id: event.id, label: 'confirm'})}><Check size={16}/>Confirm</button></div></article>)}</div>}
   </>;
 }
 
@@ -200,7 +224,7 @@ export default function Workspace() {
         {health.isError && <div className="notice error" role="alert"><AlertCircle size={18}/><span>{PUBLIC_DEMO ? 'The demo service is unavailable. Try again shortly.' : 'The backend is unavailable. Start the local server, then retry.'}</span><button className="text-link" onClick={() => {health.refetch(); catalog.refetch();}}>Retry</button></div>}
         {page === 'library' && <>
           <div className="page-heading"><div><span className="eyebrow">{PUBLIC_DEMO ? 'PUBLIC SAMPLE DATASET' : 'YOUR EARTH OBSERVATION ARCHIVE'}</span><h1>Imagery library</h1><p>{PUBLIC_DEMO ? 'Browse the sample and inspect its source labels and metadata.' : 'Browse your images or open a scene to ask about it.'}</p></div><span className="archive-count"><Library size={17}/>{fmt(total)} images</span></div>
-          {!category && !filter && !dataset && total > 0 && <section className="dataset-feature"><div className="feature-copy"><span className="eyebrow">{hasPairs ? 'LEVIR-CD+' : 'EUROSAT RGB'}</span><h2>{hasPairs ? 'Before and after, in detail.' : 'Land cover from Sentinel-2'}</h2><p>{hasPairs ? 'Explore paired overhead images and compare building changes against the published masks.' : 'Browse ten land-cover classes, from forest to residential areas.'}</p><div className="feature-tags"><span>{hasPairs ? '1024 × 1024 pixels' : '10 land-cover classes'}</span><span>{hasPairs ? '0.5 m imagery' : '10 m imagery'}</span></div><button className="text-link" onClick={() => {setDataset(hasPairs ? 'LEVIR-CD+' : 'EuroSAT RGB'); setOffset(0);}}>Explore the dataset <FolderOpen size={16}/></button></div><div className="feature-mosaic" aria-hidden="true">{(hasPairs ? featured.data?.items : data?.items)?.slice(0, 4).map((scene, i) => <div key={scene.scene_id} className={`mosaic-${i}`}>{scene.preview_path && <img src={apiUrl(scene.preview_path)} alt=""/>}</div>)}<span>{hasPairs ? 'LEVIR-CD+ / RGB' : 'Sentinel-2 / RGB'}</span></div></section>}
+          {!category && !filter && !dataset && total > 0 && <section className="dataset-feature"><div className="feature-copy"><span className="eyebrow">{hasPairs ? 'LEVIR-CD+' : 'EUROSAT RGB'}</span><h2>{hasPairs ? 'Before and after, in detail.' : 'Land cover from Sentinel-2'}</h2><p>{hasPairs ? 'Explore paired overhead images and compare building changes against the published masks.' : 'Browse ten land-cover classes, from forest to residential areas.'}</p><div className="feature-tags"><span>{hasPairs ? '1024 × 1024 pixels' : '10 land-cover classes'}</span><span>{hasPairs ? '0.5 m imagery' : '10 m imagery'}</span></div><button className="text-link" onClick={() => {setDataset(hasPairs ? 'LEVIR-CD+' : 'EuroSAT RGB'); setOffset(0);}}>Explore the dataset <FolderOpen size={16}/></button></div><div className="feature-mosaic" aria-hidden="true">{(hasPairs ? featured.data?.items : data?.items)?.slice(0, 4).map((scene, i) => <div key={scene.scene_id} className={`mosaic-${i}`}>{scene.preview_path && <AuthorizedImage src={scene.preview_path} alt=""/>}</div>)}<span>{hasPairs ? 'LEVIR-CD+ / RGB' : 'Sentinel-2 / RGB'}</span></div></section>}
           <div className="library-toolbar"><div className="filter-input"><Search size={18}/><input aria-label="Filter library" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter by name or description…"/>{filter && <button className="icon-button" onClick={() => setFilter('')} aria-label="Clear library filter"><X size={16}/></button>}</div><div className="toolbar-right"><label className="select-label"><SlidersHorizontal size={16}/><select aria-label="Sort imagery" value={sort} onChange={e => {setSort(e.target.value); setOffset(0);}}><option value="name">Name A–Z</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label><div className="view-switch" aria-label="Display mode"><button aria-label="Grid view" aria-pressed={!list} className={!list ? 'selected' : ''} onClick={() => setList(false)}><LayoutGrid size={18}/></button><button aria-label="List view" aria-pressed={list} className={list ? 'selected' : ''} onClick={() => setList(true)}><List size={18}/></button></div></div></div>
           <div className="category-tabs" aria-label="Land-cover category"><button className={!category ? 'selected' : ''} onClick={() => chooseCategory('')}>All imagery <span>{fmt(total)}</span></button>{Object.entries(data?.categories || {}).map(([name, count]) => <button key={name} className={category === name ? 'selected' : ''} onClick={() => chooseCategory(name)}>{name}<span>{fmt(count)}</span></button>)}</div>
           <div className="results-heading"><h2>{category || dataset || 'All imagery'}<span className="count">{fmt(data?.total || 0)}</span></h2><span>Click an image to inspect</span></div>
