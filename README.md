@@ -173,6 +173,22 @@ To queue the staged LEVIR-CD+ sample for import, start GeoSearch first, then run
 
 Model setup can require substantial download space and time. Review upstream model and dataset terms before use. The application does not claim that optional model outputs are independently validated for arbitrary imagery.
 
+## Public read-only demo deployment
+
+The repository includes a Vercel frontend configuration and a Dockerfile for a **read-only public demo**. Vercel serves the static frontend; Railway runs FastAPI with a persistent data volume. The backend image enables the public read-only API guard, disables API documentation, and seeds a checksum-verified sample of 20 EuroSAT RGB images per class on first startup.
+
+1. Import this GitHub repository into Vercel with the repository root as the project root.
+2. Set these Vercel project environment variables for Production (and Preview only if desired):
+   - `VITE_PUBLIC_DEMO=true`
+   - `VITE_API_BASE_URL=https://<your-railway-service-domain>` (no trailing slash)
+3. Create a Railway project from this GitHub repository and select the root `Dockerfile` as the service builder.
+4. Before the Railway service starts for the first time, attach a persistent volume mounted at `/app/data`. This stores the SQLite catalog, Qdrant index, imported samples, and previews across restarts.
+5. In Railway, set `GEOSEARCH_ALLOWED_ORIGINS` to the exact Vercel production origin, for example `https://<your-project>.vercel.app`. Add any Vercel preview origins explicitly if you intend to use them; do not use `*`.
+6. Configure the Railway health check path as `/api/health` and allow up to 300 seconds for the initial seed. The first start downloads the public EuroSAT archive, verifies its checksum, and indexes the balanced sample.
+7. Set `VITE_API_BASE_URL` in Vercel to the Railway public domain and redeploy the frontend. Vercel API requests need this URL before the frontend build.
+
+In this deployment mode, visitors can browse the public sample, inspect scene details, download the sample originals, and search supplied text labels. Account registration, imports, uploads, review writes, model-backed features, and unapproved API routes are blocked. The demo has no private user imagery. This mode is not a general-purpose public upload service or a multi-tenant deployment. Deployments created before setting the volume or Vercel environment variables will not have durable data or a working API connection.
+
 ## Import metadata
 
 For PNG or JPEG imagery, include a `*.geo.json` file next to the image or package it with the image in a ZIP. Example:
@@ -211,6 +227,7 @@ Copy `.env.example` to `.env` only when you need optional configuration. Keep `.
 | `GEOSEARCH_QDRANT_URL` | Optional remote Qdrant URL; otherwise the local embedded store is used. A new vector server requires a backfill. |
 | `GEOSEARCH_PORT` | Optional port used by the MCP adapter when connecting to the local API; defaults to `7860`. |
 | `GEOSEARCH_TOKEN_SECRET` | Optional explicit signing secret for a managed installation; protect it like a credential. |
+| `GEOSEARCH_ALLOWED_ORIGINS` | Comma-separated exact browser origins permitted to call the API, such as a Vercel production URL. |
 
 Google Drive and Picker setup also requires enabling the corresponding Google APIs, configuring OAuth consent and allowed origins, and granting access to the files being imported or exported. Follow the step-by-step provider notes in [Image workspace and integrations](docs/IMAGE_WORKSPACE.md).
 

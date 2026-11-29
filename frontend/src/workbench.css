@@ -169,3 +169,7 @@
     font-size: 0.7rem;
   }
 }
+
+.public-demo .image-search-button {
+  display: none;
+}

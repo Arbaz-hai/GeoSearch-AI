@@ -55,6 +55,49 @@ def test_upload_catalog_search_preview_and_download(client, services):
     assert client.get("/api/health").json()["capabilities"]["temporal_scenes"] == 0
 
 
+def test_public_demo_allows_browsing_and_search_but_blocks_writes(client, monkeypatch):
+    import app.main as api
+    monkeypatch.setattr(api, "PUBLIC_READ_ONLY", True)
+
+    assert client.get("/api/catalog").status_code == 200
+    assert client.post("/api/search/text/detailed", json={"query": "forest"}).status_code == 200
+    assert client.post("/api/ingest/upload", files={"file": ("sample.png", b"image", "image/png")}).status_code == 403
+    assert client.post("/api/auth/register", json={"username": "demo", "password": "password123"}).status_code == 403
+    assert client.get("/api/review-queue").status_code == 403
+    assert client.get("/api/clusters").status_code == 403
+    assert client.get("/api/docs").status_code == 403
+    assert client.post("/ingest/scene", json={"source_path": "private-path"}).status_code == 403
+
+
+def test_workspace_api_accepts_configured_frontend_origin(monkeypatch):
+    from starlette.requests import Request
+    from app.workspace_api import same_origin
+
+    monkeypatch.setenv("GEOSEARCH_ALLOWED_ORIGINS", "https://geosearch-demo.vercel.app")
+    request = Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/api/assistant/chat",
+        "headers": [
+            (b"origin", b"https://geosearch-demo.vercel.app"),
+            (b"host", b"geosearch-api.up.railway.app"),
+        ],
+    })
+    same_origin(request)
+
+
+def test_vite_origin_preflight_is_allowed(client):
+    response = client.options(
+        "/api/search/text/detailed",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
 @pytest.mark.parametrize("payload", [
     {"query": " "}, {"query": "forest", "limit": 0},
     {"query": "forest", "date_start": "garbage"},

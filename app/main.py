@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 import os
+import re
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Depends, Query, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, model_validator
 from datetime import date
@@ -19,7 +21,7 @@ import threading
 
 from app.auth import create_token, verify_token, optional_token
 from app.services import ApplicationServices, create_services
-from app.settings import load_settings
+from app.settings import allowed_web_origins, load_settings
 from app.training_data.schema import feedback_from_event
 
 logger = logging.getLogger(__name__)
@@ -134,11 +136,52 @@ app = FastAPI(
     title="GeoSearch AI",
     description="AI-powered satellite imagery semantic search and change detection platform.",
     version="2.0.0",
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    docs_url=None if os.getenv("GEOSEARCH_PUBLIC_READ_ONLY", "").lower() == "true" else "/api/docs",
+    redoc_url=None if os.getenv("GEOSEARCH_PUBLIC_READ_ONLY", "").lower() == "true" else "/api/redoc",
+    openapi_url=None if os.getenv("GEOSEARCH_PUBLIC_READ_ONLY", "").lower() == "true" else "/openapi.json",
 )
 
 ingest_lock = threading.RLock()
+PUBLIC_READ_ONLY = os.getenv("GEOSEARCH_PUBLIC_READ_ONLY", "").lower() == "true"
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(allowed_web_origins()),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+def _public_demo_route_allowed(method: str, path: str) -> bool:
+    if method in {"GET", "HEAD"}:
+        return (
+            path in {
+                "/api/health",
+                "/api/library",
+                "/api/catalog",
+            }
+            or path.startswith("/api/media/")
+            or re.fullmatch(r"/api/scene/[^/]+(?:/download)?", path) is not None
+        )
+    return method == "POST" and path in {
+        "/api/search/text",
+        "/api/search/text/detailed",
+        "/api/search/similar",
+    }
+
+
+@app.middleware("http")
+async def enforce_public_demo_read_only(request, call_next):
+    if (
+        PUBLIC_READ_ONLY
+        and request.method != "OPTIONS"
+        and not _public_demo_route_allowed(request.method, request.url.path)
+    ):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "This public demo is read-only."},
+        )
+    return await call_next(request)
 
 
 def _to_web_path(local_path: str | None) -> str | None:

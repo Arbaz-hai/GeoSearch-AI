@@ -20,6 +20,7 @@ from app.conversation.speech import synthesize_reply, transcribe
 from app.pipelines.import_jobs import ImportJobs
 from app.pipelines.pair_compare import compare_pair, read_photo
 from app.pipelines.area_coverage import engine, image_report, scene_report
+from app.settings import allowed_web_origins
 
 
 def same_origin(request: Request):
@@ -28,11 +29,11 @@ def same_origin(request: Request):
         request.method != "GET"
         and origin
         and urlparse(origin).netloc != request.headers.get("host")
+        and origin not in allowed_web_origins()
     ):
-        if origin not in {"http://localhost:5173", "http://127.0.0.1:5173"}:
-            raise HTTPException(
-                403, "Open GeoSearch in its local workspace to perform this action."
-            )
+        raise HTTPException(
+            403, "Open GeoSearch in its configured workspace to perform this action."
+        )
 
 
 router = APIRouter(prefix="/api", dependencies=[Depends(same_origin)])

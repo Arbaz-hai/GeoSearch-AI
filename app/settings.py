@@ -19,6 +19,13 @@ def _parse_scalar(value: str) -> Any:
             return value
 
 
+def allowed_web_origins() -> set[str]:
+    origins = {"http://localhost:5173", "http://127.0.0.1:5173"}
+    configured = os.getenv("GEOSEARCH_ALLOWED_ORIGINS", "")
+    origins.update(origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip())
+    return origins
+
+
 def _simple_yaml(text: str) -> dict[str, Any]:
     root: dict[str, Any] = {}
     stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
