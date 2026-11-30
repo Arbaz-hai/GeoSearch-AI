@@ -1,4 +1,4 @@
-"""Optional persistent cosine index; the application uses QdrantStore for retrieval."""
+"""Optional persistent cosine index; the application uses QdrantStore for retrievals."""
 from __future__ import annotations
 
 import json
