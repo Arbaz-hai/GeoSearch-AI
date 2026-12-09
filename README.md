@@ -1,6 +1,6 @@
 # GeoSearch AI
 
-**A local-first workspace for exploring, searching, importing, and analyzing Earth-observation imagery.**
+**A local-first workspace for exploring, searching, importing, and analyzing Earth observation imagery.**
 
 GeoSearch brings an imagery catalog, visual and metadata retrieval, map context, image comparison, and review tools into one application. A React and TypeScript frontend is served by a FastAPI backend. Scene metadata and review history are stored in SQLite; local vector indexes support the available visual-search workflows.
 
